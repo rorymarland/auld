@@ -1,0 +1,32 @@
+# For NAS Docker apps (UGREEN, Synology, Portainer stacks...) where you paste a
+# compose file and there's no copy of the repo on disk. Docker fetches the
+# source straight from GitHub and builds it. Fill the values in here (or in
+# the app's environment editor); leave blank what you don't use.
+services:
+  auld:
+    build:
+      context: https://github.com/rorymarland/auld.git#main
+    image: auld:latest
+    pull_policy: build
+    container_name: auld
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Europe/London
+      APP_PASSWORD: ""
+      TRACKER_API_KEY: ""
+      NTFY_TOPIC: ""
+      HA_URL: ""
+      HA_TOKEN: ""
+      HA_NOTIFY_SERVICE: ""
+      HA_TTS_ENTITY: ""
+      HA_MEDIA_PLAYER: ""
+      FESTIVALS_API_KEY: ""
+      FESTIVALS_API_SECRET: ""
+      LLM_BASE_URL: ""
+    volumes:
+      - auld-data:/data
+
+volumes:
+  auld-data:
