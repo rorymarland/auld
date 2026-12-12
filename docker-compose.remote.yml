@@ -6,7 +6,6 @@ services:
   auld:
     build:
       context: https://github.com/rorymarland/auld.git#main
-    image: auld:latest
     pull_policy: build
     container_name: auld
     restart: unless-stopped

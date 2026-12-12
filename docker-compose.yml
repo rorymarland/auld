@@ -3,7 +3,6 @@
 services:
   auld:
     build: .
-    image: auld:latest
     pull_policy: build # always build locally; there is no published image
     container_name: auld
     restart: unless-stopped
