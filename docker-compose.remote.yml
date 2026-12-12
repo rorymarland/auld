@@ -1,12 +1,9 @@
-# For NAS Docker apps (UGREEN, Synology, Portainer stacks...) where you paste a
-# compose file and there's no copy of the repo on disk. Docker fetches the
-# source straight from GitHub and builds it. Fill the values in here (or in
-# the app's environment editor); leave blank what you don't use.
+# For NAS Docker apps (UGREEN, Synology, Portainer stacks...): paste this in.
+# It pulls the ready-made image that GitHub builds from this repo, so nothing
+# else needs to be on the NAS. Fill in what you use; leave the rest blank.
 services:
   auld:
-    build:
-      context: https://github.com/rorymarland/auld.git#main
-    pull_policy: build
+    image: ghcr.io/rorymarland/auld:latest
     container_name: auld
     restart: unless-stopped
     ports:

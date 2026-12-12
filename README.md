@@ -39,7 +39,7 @@ docker compose up -d --build
 
 Open `http://<your-server>:8787`, then go to **Settings** to set your name, tap your home on the map and add a few interests.
 
-**Using a NAS Docker app instead of SSH?** (UGREEN, Synology Container Manager, Portainer and similar.) Those usually take a pasted compose file with no copy of the repo next to it, so `build: .` finds no Dockerfile. Paste [`docker-compose.remote.yml`](docker-compose.remote.yml) instead: it builds straight from this GitHub repo. Put your keys in its `environment:` block. To update later, rebuild the project.
+**Using a NAS Docker app instead of SSH?** (UGREEN, Synology Container Manager, Portainer and similar.) Paste [`docker-compose.remote.yml`](docker-compose.remote.yml) into a new project. It pulls the ready-made image `ghcr.io/rorymarland/auld:latest`, which GitHub Actions builds on every push (amd64 and arm64), so nothing else needs to be on the NAS. Put your keys in its `environment:` block. To update, pull the image again and recreate the container.
 
 With no keys at all, Auld runs in **demo mode**: simulated buses and trams move along real Edinburgh corridors, so you can see everything working straight away.
 
