@@ -1,9 +1,9 @@
-# Run from a clone of this repo: docker compose up -d --build
-# (Pasting into a NAS Docker UI instead? Use docker-compose.remote.yml.)
+# All you need on the server: this file plus your .env (copy .env.example).
+# It pulls the ready-made image that GitHub builds from this repo.
+# Building from source instead? Use docker-compose.build.yml.
 services:
   auld:
-    build: .
-    pull_policy: build # always build locally; there is no published image
+    image: ghcr.io/rorymarland/auld:latest
     container_name: auld
     restart: unless-stopped
     env_file:

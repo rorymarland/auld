@@ -30,16 +30,22 @@ Light by default (dark is available), installable on your phone's home screen, a
 
 ## Quick start (Docker Compose)
 
+Your server needs just two files, in the same folder:
+
+1. [`docker-compose.yml`](docker-compose.yml)
+2. `.env`: copy [`.env.example`](.env.example) and fill in what you use (everything is optional)
+
 ```bash
-git clone https://github.com/rorymarland/auld.git
-cd auld
-cp .env.example .env      # fill in what you use; everything is optional
-docker compose up -d --build
+docker compose up -d
 ```
+
+That pulls the ready-made image `ghcr.io/rorymarland/auld:latest`, which GitHub Actions builds on every push to `main` (amd64 and arm64). It works the same when pasted into a NAS Docker app (UGREEN, Synology, Portainer): put `.env` in the project folder next to it.
 
 Open `http://<your-server>:8787`, then go to **Settings** to set your name, tap your home on the map and add a few interests.
 
-**Using a NAS Docker app instead of SSH?** (UGREEN, Synology Container Manager, Portainer and similar.) Paste [`docker-compose.remote.yml`](docker-compose.remote.yml) into a new project. It pulls the ready-made image `ghcr.io/rorymarland/auld:latest`, which GitHub Actions builds on every push (amd64 and arm64), so nothing else needs to be on the NAS. Put your keys in its `environment:` block. To update, pull the image again and recreate the container.
+**Updating:** `docker compose pull && docker compose up -d` (or "pull and recreate" in your NAS app). Your settings live in the `auld-data` volume and survive updates.
+
+**Building from source instead:** clone the repo and run `docker compose -f docker-compose.build.yml up -d --build`.
 
 With no keys at all, Auld runs in **demo mode**: simulated buses and trams move along real Edinburgh corridors, so you can see everything working straight away.
 
