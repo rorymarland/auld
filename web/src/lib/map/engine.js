@@ -8,7 +8,7 @@
 
 import maplibregl from './maplibre.js';
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { ScatterplotLayer, TextLayer, IconLayer } from '@deck.gl/layers';
 import { TripsLayer } from '@deck.gl/geo-layers';
 import { serviceColour } from './colours.js';
 
@@ -17,6 +17,29 @@ const BASE = Date.now();
 const nowS = () => (Date.now() - BASE) / 1000;
 const TRAIL_S = 100;
 const FONT = 'Inter, "SF Pro Text", system-ui, -apple-system, "Segoe UI", sans-serif';
+
+// Vehicle markers: a disc with a point on the side it's heading towards, so
+// overlapping vehicles and their trails stay easy to tell apart. One small
+// SVG per colour, cached and packed into deck.gl's icon atlas.
+const ICON = 48; // drawing units; the disc centre is the rotation anchor
+const CX = 24;
+const CY = 27;
+const icons = new Map();
+function markerIcon(rgb, pointed, dark) {
+  const id = `${rgb.join(',')}|${pointed ? 'p' : 'c'}|${dark ? 'd' : 'l'}`;
+  let icon = icons.get(id);
+  if (!icon) {
+    const fill = `rgb(${rgb.join(',')})`;
+    const stroke = dark ? '#14161a' : '#ffffff';
+    const shape = pointed
+      ? `<path d="M24 3.5 L35 19.6 A13 13 0 1 1 13 19.6 Z" fill="${fill}" stroke="${stroke}" stroke-width="3" stroke-linejoin="round"/>`
+      : `<circle cx="${CX}" cy="${CY}" r="13" fill="${fill}" stroke="${stroke}" stroke-width="3"/>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ICON}" height="${ICON}" viewBox="0 0 ${ICON} ${ICON}">${shape}</svg>`;
+    icon = { id, url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width: ICON, height: ICON, anchorX: CX, anchorY: CY };
+    icons.set(id, icon);
+  }
+  return icon;
+}
 
 export class LiveMap {
   constructor(container, { theme = 'light', styleUrl, center = [-3.1883, 55.9533], zoom = 12.4, onPick = () => {}, onViewChange = () => {} } = {}) {
@@ -187,14 +210,6 @@ export class LiveMap {
       e.pos = this.position(e, t);
       e.alpha = Math.min(1, (t - e.born) / 1.2); // fade in on arrival
     }
-    const metresPerPx = (78271.52 * Math.cos((55.95 * Math.PI) / 180)) / 2 ** zoom;
-    const noseOffset = (e) => {
-      const h = e.v.heading;
-      if (h == null) return null;
-      const r = (e.v.mode === 'tram' ? 14.5 : zoom < 11.5 ? 8.5 : 12) * metresPerPx;
-      const a = (h * Math.PI) / 180;
-      return [e.pos[0] + (Math.sin(a) * r) / (111320 * Math.cos((e.pos[1] * Math.PI) / 180)), e.pos[1] + (Math.cos(a) * r) / 110540];
-    };
     const colour = (e, a = 255) => [...serviceColour(e.v.service, e.v.mode), Math.round(a * (e.alpha ?? 1))];
     const pulse = (Math.sin(t * 2.4) + 1) / 2;
     const layers = [];
@@ -301,37 +316,24 @@ export class LiveMap {
       );
     }
 
-    const noses = vis.map((e) => ({ e, p: noseOffset(e) })).filter((n) => n.p);
+    const dark = this.theme === 'dark';
+    const markerSize = (e) => (e.v.mode === 'tram' ? 40 : zoom < 11.5 ? 24 : 36);
     layers.push(
-      new TextLayer({
-        id: 'noses',
-        data: noses,
-        getPosition: (n) => n.p,
-        getText: () => '▲',
-        getAngle: (n) => -n.e.v.heading,
-        getSize: (n) => (n.e.v.mode === 'tram' ? 10 : 8),
-        getColor: (n) => colour(n.e),
-        characterSet: ['▲'],
-        fontFamily: 'system-ui, sans-serif',
-        updateTriggers: { getPosition: t, getAngle: t, getColor: t },
-      }),
-      new ScatterplotLayer({
+      new IconLayer({
         id: 'vehicles',
         data: vis,
         getPosition: (e) => e.pos,
-        getRadius: (e) => (e.v.mode === 'tram' ? 11 : zoom < 11.5 ? 6 : 9.5),
-        radiusUnits: 'pixels',
-        getFillColor: (e) => colour(e),
-        getLineColor: (e) => (this.theme === 'dark' ? [20, 22, 26, 255 * e.alpha] : [255, 255, 255, 255 * e.alpha]),
-        stroked: true,
-        lineWidthMinPixels: 2,
+        getIcon: (e) => markerIcon(serviceColour(e.v.service, e.v.mode), e.v.heading != null, dark),
+        getAngle: (e) => (e.v.heading == null ? 0 : -e.v.heading),
+        getSize: markerSize,
+        sizeUnits: 'pixels',
+        getColor: (e) => [255, 255, 255, Math.round(255 * e.alpha)],
         pickable: true,
-        updateTriggers: { getPosition: t, getRadius: Math.round(zoom * 2), getFillColor: t, getLineColor: [t, this.theme] },
+        updateTriggers: { getPosition: t, getAngle: t, getColor: t, getIcon: [this.trailVersion, dark], getSize: Math.round(zoom * 2) },
         onClick: (info) => {
           this.selectedId = info.object.id;
           this.onPick({ type: 'vehicle', vehicle: info.object.v });
         },
-        transitions: {},
       }),
     );
     if (zoom >= 11.5) {
@@ -341,7 +343,7 @@ export class LiveMap {
           data: vis,
           getPosition: (e) => e.pos,
           getText: (e) => (e.v.mode === 'tram' ? 'T' : e.v.service),
-          getSize: (e) => (e.v.service.length > 2 ? 8.5 : 10),
+          getSize: (e) => (e.v.mode === 'tram' ? 11 : e.v.service.length > 2 ? 8.5 : 10),
           getColor: (e) => [255, 255, 255, 255 * e.alpha],
           fontFamily: FONT,
           fontWeight: 700,
