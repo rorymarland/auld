@@ -52,7 +52,7 @@
     <div>
       <h1>What’s on</h1>
       <p class="sub">
-        {#if data}{data.total} events{#if data.meta.festivals.enabled} from TownSpot and the Edinburgh Festivals{:else} from TownSpot{/if}{/if}
+        {#if data}{data.total} events from {data.meta.festivals.enabled ? 'TownSpot and the Edinburgh Festivals' : 'TownSpot'}{/if}
       </p>
     </div>
     <input type="search" placeholder="Search gigs, markets, talks…" bind:value={q} class="search" aria-label="Search events" />

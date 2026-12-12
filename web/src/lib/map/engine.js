@@ -12,10 +12,6 @@ import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { TripsLayer } from '@deck.gl/geo-layers';
 import { serviceColour } from './colours.js';
 
-const STYLES = {
-  light: 'https://tiles.openfreemap.org/styles/positron',
-  dark: 'https://tiles.openfreemap.org/styles/dark',
-};
 const CASTLE = [-3.2008, 55.9486];
 const BASE = Date.now();
 const nowS = () => (Date.now() - BASE) / 1000;
@@ -23,8 +19,9 @@ const TRAIL_S = 100;
 const FONT = 'Inter, "SF Pro Text", system-ui, -apple-system, "Segoe UI", sans-serif';
 
 export class LiveMap {
-  constructor(container, { theme = 'light', center = [-3.1883, 55.9533], zoom = 12.4, onPick = () => {}, onViewChange = () => {} } = {}) {
+  constructor(container, { theme = 'light', styleUrl, center = [-3.1883, 55.9533], zoom = 12.4, onPick = () => {}, onViewChange = () => {} } = {}) {
     this.theme = theme;
+    this.styleUrl = styleUrl;
     this.onPick = onPick;
     this.onViewChange = onViewChange;
     this.entries = new Map();
@@ -44,7 +41,7 @@ export class LiveMap {
 
     this.map = new maplibregl.Map({
       container,
-      style: STYLES[theme] || STYLES.light,
+      style: styleUrl,
       center,
       zoom,
       minZoom: 9,
@@ -75,10 +72,12 @@ export class LiveMap {
     return { zoom: this.map.getZoom(), bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
   }
 
-  setTheme(theme) {
-    if (theme === this.theme) return;
+  setTheme(theme, styleUrl) {
     this.theme = theme;
-    this.map.setStyle(STYLES[theme] || STYLES.light);
+    if (styleUrl && styleUrl !== this.styleUrl) {
+      this.styleUrl = styleUrl;
+      this.map.setStyle(styleUrl);
+    }
   }
 
   flyTo(lon, lat, zoom = 15.5) {

@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS = {
   walkSpeedKmh: 4.8,
   bufferMin: 2,
   theme: 'light', // light by default; dark and auto are available
+  mapStyle: 'liberty', // colour map by default: liberty | bright | positron
   favouriteStops: [], // [{ code, name, lat, lon }]
   favouriteServices: [], // ['23', '27']
   layers: { trails: true, stops: true, heritage: true, ghosts: true, air: true },
@@ -83,6 +84,8 @@ function sanitise(key, v) {
       return Math.min(15, Math.max(0, Math.round(+v || 0)));
     case 'theme':
       return ['light', 'dark', 'auto'].includes(v) ? v : 'light';
+    case 'mapStyle':
+      return ['liberty', 'bright', 'positron'].includes(v) ? v : 'liberty';
     case 'favouriteServices':
       return (Array.isArray(v) ? v : []).map((x) => String(x).trim().toUpperCase().slice(0, 8)).filter(Boolean).slice(0, 30);
     case 'favouriteStops':

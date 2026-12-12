@@ -9,6 +9,7 @@ export const settings = $state({
   walkSpeedKmh: 4.8,
   bufferMin: 2,
   theme: 'light',
+  mapStyle: 'liberty',
   favouriteStops: [],
   favouriteServices: [],
   layers: { trails: true, stops: true, heritage: true, ghosts: true, air: true },
@@ -35,6 +36,14 @@ export function applyTheme() {
 }
 
 export const isDark = () => document.documentElement.dataset.theme === 'dark';
+
+// OpenFreeMap styles. Liberty is the full-colour default (parks, water, 3D
+// buildings when tilted); Bright is bolder; Positron is the calm grey one.
+export const MAP_STYLES = { liberty: 'Colour', bright: 'Bright', positron: 'Muted' };
+export function mapStyleUrl() {
+  const key = isDark() ? 'dark' : MAP_STYLES[settings.mapStyle] ? settings.mapStyle : 'liberty';
+  return `https://tiles.openfreemap.org/styles/${key}`;
+}
 
 export function isFavouriteStop(code) {
   return settings.favouriteStops.some((s) => s.code === code);

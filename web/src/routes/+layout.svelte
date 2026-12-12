@@ -3,6 +3,7 @@
   import 'maplibre-gl/dist/maplibre-gl.css';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
+  import { api } from '#lib/api.js';
   import { settings, loadSettings, applyTheme } from '#lib/settings.svelte.js';
   import { live, connectLive } from '#lib/live.svelte.js';
   import GunWatch from '#lib/components/GunWatch.svelte';
@@ -22,6 +23,7 @@
   onMount(() => {
     loadSettings().catch(() => (failed = true));
     connectLive();
+    api.get('/status').then((s) => { live.demo = s.demo; if (!live.count) live.count = s.vehicles; }).catch(() => {});
     const mq = matchMedia('(prefers-color-scheme: dark)');
     mq.addEventListener('change', applyTheme);
     return () => mq.removeEventListener('change', applyTheme);
@@ -46,7 +48,7 @@
   <div class="status">
     {#if live.demo}
       <span class="pill demo" title="Add TRACKER_API_KEY to see real buses"><span class="dot"></span>Demo buses</span>
-    {:else if live.connected}
+    {:else if live.count}
       <span class="pill live"><span class="dot beat"></span>{live.count} live</span>
     {/if}
   </div>

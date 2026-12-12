@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import maplibregl from '#lib/map/maplibre.js';
   import { api } from '#lib/api.js';
-  import { settings, saveSettings, isDark } from '#lib/settings.svelte.js';
+  import { settings, saveSettings, mapStyleUrl, MAP_STYLES } from '#lib/settings.svelte.js';
 
   let status = $state(null);
   let suggestions = $state([]);
@@ -20,7 +20,7 @@
     api.get('/interest-suggestions').then((s) => (suggestions = s)).catch(() => {});
     map = new maplibregl.Map({
       container: mapEl,
-      style: `https://tiles.openfreemap.org/styles/${isDark() ? 'dark' : 'positron'}`,
+      style: mapStyleUrl(),
       center: settings.home ? [settings.home.lon, settings.home.lat] : [-3.1883, 55.9533],
       zoom: settings.home ? 14 : 11.5,
       attributionControl: { compact: true },
@@ -147,6 +147,12 @@
           <button class="chip" class:on={settings.theme === v} onclick={() => save({ theme: v })}>{l}</button>
         {/each}
       </div>
+      <label for="mapstyle" class="spaced">Map (in light mode)</label>
+      <div class="chips" id="mapstyle">
+        {#each Object.entries(MAP_STYLES) as [v, l]}
+          <button class="chip" class:on={settings.mapStyle === v} onclick={async () => { await save({ mapStyle: v }); map?.setStyle(mapStyleUrl()); }}>{l}</button>
+        {/each}
+      </div>
     </section>
 
     <section class="card">
@@ -200,6 +206,7 @@
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .chips form input { padding: 5px 12px; border-radius: 999px; width: 180px; }
   .suggest { margin-top: 10px; }
+  .spaced { margin-top: 16px; }
   .suggest .chip { font-size: 0.8rem; }
   .check { display: flex; gap: 8px; align-items: center; color: var(--ink); margin-top: 12px; }
   input[type='range'] { width: 100%; accent-color: var(--accent); margin-bottom: 14px; }

@@ -3,7 +3,7 @@
   import { api } from '#lib/api.js';
   import { LiveMap } from '#lib/map/engine.js';
   import { onVehicles, live } from '#lib/live.svelte.js';
-  import { settings, isDark, toggleFavouriteService } from '#lib/settings.svelte.js';
+  import { settings, isDark, mapStyleUrl, toggleFavouriteService } from '#lib/settings.svelte.js';
   import { hm, nextGun, weatherWords, minutes } from '#lib/format.js';
   import StopBoard from '#lib/components/StopBoard.svelte';
   import ServiceBadge from '#lib/components/ServiceBadge.svelte';
@@ -34,6 +34,7 @@
   onMount(() => {
     map = new LiveMap(el, {
       theme: isDark() ? 'dark' : 'light',
+      styleUrl: mapStyleUrl(),
       center: settings.home ? [settings.home.lon, settings.home.lat] : undefined,
       onPick: (p) => (picked = p),
       onViewChange: (v) => {
@@ -65,7 +66,7 @@
     const whisper = setInterval(() => (whisperIdx += 1), 12000);
     const gun = () => map.fireGun();
     window.addEventListener('auld:gun', gun);
-    const themeObserver = new MutationObserver(() => map.setTheme(isDark() ? 'dark' : 'light'));
+    const themeObserver = new MutationObserver(() => map.setTheme(isDark() ? 'dark' : 'light', mapStyleUrl()));
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => {
       off();
@@ -82,6 +83,10 @@
     if (!map) return;
     map.setFavourites(settings.favouriteStops, settings.favouriteServices);
     map.setHome(settings.home);
+  });
+  $effect(() => {
+    settings.mapStyle;
+    map?.setTheme(isDark() ? 'dark' : 'light', mapStyleUrl());
   });
   $effect(() => map?.setLayers({ ...layers }));
   $effect(() => map?.setFilter(filter.trim().toUpperCase()));

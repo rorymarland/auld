@@ -42,8 +42,11 @@ app.get('/api/interest-suggestions', (c) => c.json(Object.keys(SYNONYMS)));
 
 // ---------------------------------------------------------------- live stream
 
-app.get('/api/stream', (c) =>
-  streamSSE(c, async (stream) => {
+app.get('/api/stream', (c) => {
+  // stop reverse proxies (nginx, NPM, Traefik) from buffering the live stream
+  c.header('X-Accel-Buffering', 'no');
+  c.header('Cache-Control', 'no-cache, no-transform');
+  return streamSSE(c, async (stream) => {
     let open = true;
     const unsubscribe = subscribe((type, data) => {
       if (open) stream.writeSSE({ event: type, data: JSON.stringify(data) }).catch(() => (open = false));
@@ -57,8 +60,8 @@ app.get('/api/stream', (c) =>
       if (open) await stream.writeSSE({ event: 'ping', data: String(Date.now()) }).catch(() => (open = false));
     }
     unsubscribe();
-  }),
-);
+  });
+});
 
 // ---------------------------------------------------------------- transit
 
