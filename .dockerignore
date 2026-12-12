@@ -1,0 +1,8 @@
+.env
+.env.*
+data
+**/node_modules
+web/build
+web/.svelte-kit
+.git
+*.md

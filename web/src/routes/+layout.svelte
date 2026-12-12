@@ -1,0 +1,84 @@
+<script>
+  import '../app.css';
+  import 'maplibre-gl/dist/maplibre-gl.css';
+  import { page } from '$app/state';
+  import { onMount } from 'svelte';
+  import { settings, loadSettings, applyTheme } from '#lib/settings.svelte.js';
+  import { live, connectLive } from '#lib/live.svelte.js';
+  import GunWatch from '#lib/components/GunWatch.svelte';
+
+  let { children } = $props();
+  let failed = $state(false);
+
+  const tabs = [
+    { href: '/', label: 'Live', icon: 'M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z' },
+    { href: '/plan', label: 'Plan', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z' },
+    { href: '/events', label: 'Events', icon: 'M8 2v3M16 2v3M3.5 9h17M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z' },
+    { href: '/for-you', label: 'For You', icon: 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z' },
+    { href: '/city', label: 'City', icon: 'M3 21h18M5 21V10l4-3 4 3v11M13 21V6l3-3 3 3v15M8 13h2M8 17h2M15 9h2M15 13h2M15 17h2' },
+    { href: '/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' },
+  ];
+
+  onMount(() => {
+    loadSettings().catch(() => (failed = true));
+    connectLive();
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', applyTheme);
+    return () => mq.removeEventListener('change', applyTheme);
+  });
+
+  const isActive = (href) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
+</script>
+
+<nav class="nav glass" aria-label="Main">
+  <a class="brand" href="/" aria-label="Auld home">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M3 27h26v2H3zM5 27V15h3v-3h2v3h2v-5h2V7h4v3h2v5h2v-3h2v3h3v12h-6v-5a3 3 0 0 0-6 0v5z" /></svg>
+    <span>Auld</span>
+  </a>
+  <div class="tabs">
+    {#each tabs as t}
+      <a href={t.href} class:active={isActive(t.href)} aria-current={isActive(t.href) ? 'page' : undefined}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={t.icon} fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <span>{t.label === 'For You' && settings.name ? `For ${settings.name}` : t.label}</span>
+      </a>
+    {/each}
+  </div>
+  <div class="status">
+    {#if live.demo}
+      <span class="pill demo" title="Add TRACKER_API_KEY to see real buses"><span class="dot"></span>Demo buses</span>
+    {:else if live.connected}
+      <span class="pill live"><span class="dot beat"></span>{live.count} live</span>
+    {/if}
+  </div>
+</nav>
+
+{#if failed}
+  <div class="offline">Can’t reach the Auld server. Is the container running?</div>
+{/if}
+
+<main class:full={page.url.pathname === '/'}>
+  {@render children()}
+</main>
+
+<GunWatch />
+
+<style>
+  .nav { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); top: 12px; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; width: max-content; max-width: calc(100vw - 20px); border-radius: 999px; }
+  .brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-family: var(--display); font-weight: 700; font-size: 1.2rem; text-decoration: none; padding-right: 6px; }
+  .brand svg { color: var(--accent); }
+  .tabs { display: flex; gap: 2px; }
+  .tabs a { display: flex; align-items: center; gap: 7px; padding: 8px 13px; border-radius: 999px; color: var(--ink-2); font-size: 0.92rem; text-decoration: none; transition: background 0.25s var(--ease), color 0.25s; }
+  .tabs a:hover { background: var(--bg-2); color: var(--ink); }
+  .tabs a.active { background: var(--accent); color: #fff; }
+  .status { padding: 0 6px; }
+  main { padding-top: 70px; }
+  main.full { padding-top: 0; }
+  .offline { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 40; background: var(--bad); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 0.9rem; }
+
+  @media (max-width: 860px) {
+    .nav { top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); padding: 6px; }
+    .brand, .status { display: none; }
+    .tabs a { flex-direction: column; gap: 2px; padding: 6px 10px; font-size: 0.68rem; }
+    main { padding-top: 0; }
+  }
+</style>

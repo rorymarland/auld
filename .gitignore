@@ -1,0 +1,17 @@
+# secrets and personal data
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# dependencies and builds
+node_modules/
+web/build/
+web/.svelte-kit/
+
+# noise
+.DS_Store
+*.log

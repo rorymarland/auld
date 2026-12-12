@@ -1,0 +1,14 @@
+services:
+  auld:
+    build: .
+    image: auld:latest
+    container_name: auld
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8787:8787"
+    volumes:
+      - auld-data:/data # settings, favourites, replay history (personal: keep it out of git)
+
+volumes:
+  auld-data:

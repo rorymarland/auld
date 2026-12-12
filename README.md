@@ -1,0 +1,116 @@
+# Auld
+
+**Auld Reekie, live.** A self-hosted, living map of Edinburgh: every bus and tram gliding across the city, when to leave the house for yours, what's on tonight, picks tuned to you, and the rivers, air and weather around it all.
+
+Light by default (dark is available), installable on your phone's home screen, and private: it runs on your own box, and anything personal stays in your data volume.
+
+## What it does
+
+**Live**
+- Every Lothian bus and Edinburgh tram on the map, moving smoothly. Positions arrive every ~20 s, and each vehicle glides along to its next fix with a fading trail, so the city never stutters.
+- Tap a vehicle for its service, fleet number and punctuality. Tap a stop for its live departure board.
+- **Spotlight** a single service. **Favourite services** glow on the map.
+- **Ghost buses:** faint pulsing outlines where your favourite services *should* be by the timetable but no vehicle is reporting.
+- **Replay:** scrub back through the last 1 to 24 hours as a time-lapse with fading trails. Rush hour looks like a heartbeat.
+- **Heritage whispers:** zoom into the Old or New Town and Category A listed buildings light up, with the listing a tap away (Historic Environment Scotland).
+- **One O'Clock Gun:** smoke rings over the Castle at 13:00 on firing days (not Sundays, Christmas Day or Good Friday). Add `?gun` to the URL to preview it.
+- **Haar and frost:** sea fog drifts over the map when visibility drops, and an icy edge appears when it's freezing.
+
+**Plan**
+- Favourite stops become live boards showing **when to leave**: walking time from home at your pace, plus a buffer, shown as *Leave in 4 min*, *Leave now* or *Too late to walk*.
+- **Leave Now nudges:** set a stop, services, days and time window, and Auld pushes "Leave in 3 min for the 23" to your phone and watch (ntfy), to Home Assistant, or speaks it on a speaker. It mentions if the bus is late and if rain is due.
+
+**Events and For You**
+- Hyperlocal listings from TownSpot (55 Edinburgh neighbourhoods), plus the Edinburgh Festivals if you add a key. Filter by time window, free, kids and family, category, walking distance and source.
+- **For You** (it uses your name once set, e.g. "For Sam"): ranks events against your interests, says *why* each one was picked, and learns from 👍 and 👎. A small built-in thesaurus means *space* finds planetarium shows and *cycling* finds bikepacking talks. Optional: point it at a local embeddings model (e.g. Ollama) for semantic matching, all on your own network.
+- **Weekly digest:** five picks for the week ahead plus a weather outlook, pushed on the day and time you choose.
+
+**City**
+- Weather with feels-like temperature, UK DAQI-style air quality, live Water of Leith and Braid Burn levels against the month's normal, rain gauges, a network pulse chart and a countdown to the gun.
+
+## Quick start (Docker Compose)
+
+```bash
+git clone https://github.com/rorymarland/auld.git
+cd auld
+cp .env.example .env      # fill in what you use; everything is optional
+docker compose up -d --build
+```
+
+Open `http://<your-server>:8787`, then go to **Settings** to set your name, tap your home on the map and add a few interests.
+
+With no keys at all, Auld runs in **demo mode**: simulated buses and trams move along real Edinburgh corridors, so you can see everything working straight away.
+
+## Getting live bus and tram data
+
+The old Transport for Edinburgh API has closed. Live data now comes from the City of Edinburgh Council's **Edinburgh Travel Tracker** Open API:
+
+1. Go to [edinburghtraveltracker.com](https://www.edinburghtraveltracker.com), click **API Keys** in the footer, read the API guide and terms, and request a key.
+2. Put the key in `.env` as `TRACKER_API_KEY` and restart: `docker compose up -d`.
+
+The demo pill disappears and real vehicles take over. `TRACKER_OPERATORS` defaults to `LOTH,EDTR`. `LOTH` is Lothian Buses; `EDTR` is a best guess for the trams, and Auld quietly skips any operator code the API rejects (check the container logs).
+
+## Privacy: what lives where
+
+| What | Where | In git? |
+|---|---|---|
+| Your name, home location, interests, favourites, nudges | In-app Settings, stored in the `auld-data` volume (SQLite) | Never |
+| API keys, ntfy topic, Home Assistant token, password | `.env` | Never (git-ignored) |
+| Replay history and feedback | `auld-data` volume | Never |
+| Code and defaults | This repo | Yes: nothing personal |
+
+The public city centre is the only built-in location. Set `APP_PASSWORD` if Auld is reachable from outside your network (or keep it behind your VPN).
+
+## Configuration
+
+Everything is in [`.env.example`](.env.example) with comments. The highlights:
+
+| Variable | What it does |
+|---|---|
+| `TRACKER_API_KEY` | Edinburgh Travel Tracker key. Empty means demo mode |
+| `APP_PASSWORD` | Browser login (user `auld`) for the whole app |
+| `NTFY_TOPIC` | ntfy topic for nudges and digests. Use a long random name, since anyone with the topic can read it |
+| `HA_URL`, `HA_TOKEN` | Home Assistant. Add `HA_NOTIFY_SERVICE` for phone notifications, and/or `HA_TTS_ENTITY` + `HA_MEDIA_PLAYER` for spoken nudges |
+| `FESTIVALS_API_KEY`, `FESTIVALS_API_SECRET` | Edinburgh Festivals Listings API (free account). Fringe data needs separate approval: `FESTIVALS_INCLUDE_FRINGE` |
+| `LLM_BASE_URL` | Optional OpenAI-compatible embeddings endpoint, e.g. `http://ollama:11434/v1` |
+| `WAQI_TOKEN` | Optional air-quality station markers |
+
+## Development
+
+```bash
+# terminal 1: API on :8787 (reads ../.env if present)
+cd server && npm install && npm run dev
+
+# terminal 2: web app with hot reload, proxying /api to :8787
+cd web && npm install && npm run dev
+
+# tests
+cd server && npm test
+```
+
+**Stack:** Node 22 with Hono and built-in SQLite (`node:sqlite`) on the server, which polls, caches and streams updates over Server-Sent Events. SvelteKit 3 (static SPA) on the front, with MapLibre GL for the map (OpenFreeMap vector tiles, no key) and deck.gl for everything that moves. One container.
+
+**How the smooth motion works:** each vehicle interpolates from where it's drawn to its newest reported fix over one polling interval. Its trail is a deck.gl `TripsLayer` path whose last point is that same fix, timestamped at the end of the glide, so the trail head and the vehicle always move together. Teleports (depot moves, bad GPS) are detected and never drawn as streaks.
+
+## Data sources and credits
+
+- **Buses and trams:** Edinburgh Travel Tracker Open API, City of Edinburgh Council. Used under its API terms.
+- **Events:** [TownSpot](https://www.townspot.co) public API. Their terms allow personal, non-commercial use, so Auld links every event back to TownSpot. Ask them before using it anywhere public.
+- **Festivals:** data provided courtesy of the Edinburgh Festivals Listings API.
+- **Rivers and rain:** SEPA time series API (Open Government Licence).
+- **Heritage:** Historic Environment Scotland (OGL). Contains HES and Ordnance Survey data © Crown copyright and database right.
+- **Weather and air:** [Open-Meteo](https://open-meteo.com) (CC BY 4.0), with air quality from CAMS. The DAQI score is indicative, not official.
+- **Map:** [OpenFreeMap](https://openfreemap.org), © OpenStreetMap contributors.
+
+Auld is an independent personal project and is not affiliated with or endorsed by any of the above.
+
+## Ideas for later
+
+- Snap gliding vehicles to the road network using route shapes
+- Gritting routes in frost mode (Spatial Hub WFS)
+- Self-hosted Protomaps tiles for a fully offline map
+- Air quality ribbons along bus routes
+
+## Licence
+
+MIT
