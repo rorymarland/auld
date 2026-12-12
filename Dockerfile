@@ -1,5 +1,7 @@
 # ---- build the web app
-FROM node:22-alpine AS web
+# The web app is plain static files, so build it once on the native
+# platform (no slow CPU emulation for the ARM image).
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
