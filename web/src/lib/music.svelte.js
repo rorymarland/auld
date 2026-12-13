@@ -56,6 +56,7 @@ export function setMusicVolume(volume) {
 
 // Called once from the layout.
 export function initMusic() {
+  window.auldSound = soundscape; // handy for poking from the console
   const off = onVehicles((d) => {
     last = d;
     if (music.on) soundscape.play(d, viewFn?.() || CITY);

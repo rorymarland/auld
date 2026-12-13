@@ -106,6 +106,8 @@ export class Soundscape {
     this.on = false;
     this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.4);
     this.stopBeat();
+    // forget anything booked, so pressing play again doesn't double up
+    setTimeout(() => !this.on && this.newGeneration(), 450);
   }
 
   setVolume(v) {
@@ -224,10 +226,19 @@ export class Soundscape {
     this.crackleGain.gain.setTargetAtTime(st.crackle || 0, t, 1);
     this.droneFilter.frequency.setTargetAtTime((st.lp || 520) - this.night * 260, t, 1);
 
-    // swap the drone voices with a crossfade
+    // cut whatever the previous style had booked, then swap the drone
+    this.newGeneration();
     const old = this.droneOscs;
-    this.droneGain.gain.setTargetAtTime(0, t, 0.4);
-    setTimeout(() => old.forEach((o) => { try { o.stop(); } catch { /* already stopped */ } }), 2000);
+    this.droneGain.gain.cancelScheduledValues(t);
+    this.droneGain.gain.setValueAtTime(this.droneGain.gain.value, t);
+    this.droneGain.gain.linearRampToValueAtTime(0, t + 0.3);
+    for (const o of old) {
+      try {
+        o.stop(t + 0.35);
+      } catch {
+        /* already stopped */
+      }
+    }
     this.droneOscs = [];
     if (st.drone) {
       for (const [mul, det] of st.drone.voices) {
@@ -240,7 +251,7 @@ export class Soundscape {
         o.start(t + 0.8);
         this.droneOscs.push(o);
       }
-      this.droneGain.gain.setTargetAtTime(st.drone.gain, t + 0.9, 1.2);
+      this.droneGain.gain.setTargetAtTime(st.drone.gain, t + 0.8, 1.2);
     }
     this.stopBeat();
     if (this.on) this.startBeat();
@@ -258,10 +269,34 @@ export class Soundscape {
   out(when, pan, { reverb = true, delay = true } = {}) {
     const p = this.ctx.createStereoPanner();
     p.pan.value = Math.max(-1, Math.min(1, pan));
-    p.connect(this.master);
-    if (reverb) p.connect(this.reverb);
-    if (delay) p.connect(this.delay);
+    const g = this.gen;
+    p.connect(g.dry);
+    if (reverb) p.connect(g.rev);
+    if (delay) p.connect(g.del);
     return p;
+  }
+
+  // Notes are booked up to 20 s ahead. Each style plays through its own
+  // little set of gains, so switching style can silence everything the old
+  // style still had booked, at once.
+  newGeneration() {
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const old = this.gen;
+    if (old) {
+      for (const n of [old.dry, old.rev, old.del]) {
+        n.gain.cancelScheduledValues(t);
+        n.gain.setValueAtTime(n.gain.value, t);
+        n.gain.linearRampToValueAtTime(0, t + 0.15);
+      }
+      setTimeout(() => [old.dry, old.rev, old.del].forEach((n) => n.disconnect()), 400);
+    }
+    const mk = (dest) => {
+      const g = ctx.createGain();
+      g.connect(dest);
+      return g;
+    };
+    this.gen = { dry: mk(this.master), rev: mk(this.reverb), del: mk(this.delay) };
   }
 
   osc(type, freq, when, stop, dest, det = 0, wobble = true) {
@@ -480,7 +515,17 @@ export class Soundscape {
   stopBeat() {
     clearInterval(this.beatTimer);
     this.beatTimer = null;
-    if (this.drums) this.drums.gain.setTargetAtTime(0, this.ctx.currentTime, 0.2);
+    if (!this.drums) return;
+    // hits are queued a moment ahead: give the old beat its own bus and drop it
+    const t = this.ctx.currentTime;
+    const old = this.drums;
+    old.gain.cancelScheduledValues(t);
+    old.gain.setValueAtTime(old.gain.value, t);
+    old.gain.linearRampToValueAtTime(0, t + 0.1);
+    setTimeout(() => old.disconnect(), 500);
+    this.drums = this.ctx.createGain();
+    this.drums.gain.value = 0;
+    this.drums.connect(this.master);
   }
 
   // snap to the next sixteenth of the beat, for the rhythmic styles
