@@ -121,3 +121,11 @@ test('event filters: free, text and walking distance', () => {
   assert.equal(filterEvents(ev, { q: 'opera' })[0].key, '2');
   assert.equal(filterEvents(ev, { walk: '20' }).length, 1);
 });
+
+test('bunching: same service, same way, close together', async () => {
+  const { findBunches } = await import('../src/transit.js');
+  const v = (id, service, lat, heading, direction = null) => ({ id, service, lat, lon: -3.19, heading, direction, mode: 'bus' });
+  const b = findBunches([v('a', '23', 55.94, 0), v('b', '23', 55.9415, 5), v('c', '23', 55.9416, 180), v('d', '24', 55.9401, 0)]);
+  assert.equal(b.length, 1);
+  assert.deepEqual([b[0].a, b[0].b], ['a', 'b']);
+});

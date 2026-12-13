@@ -1,4 +1,5 @@
 <script>
+  import Skyline from '#lib/components/Skyline.svelte';
   import { onMount } from 'svelte';
   import { api } from '#lib/api.js';
   import { settings } from '#lib/settings.svelte.js';
@@ -29,7 +30,8 @@
 </script>
 
 <div class="page">
-  <div class="page-head">
+  <div class="page-head hero">
+    <Skyline />
     <div>
       <h1>{greeting(settings.name)}.</h1>
       <p class="sub">
@@ -65,7 +67,7 @@
     <div class="empty">No strong matches in this window yet. Try a longer window or add more interests.</div>
   {:else}
     <div class="grid">
-      {#each data.picks as e (e.key)}<EventCard event={e} showReasons onVote={voted} />{/each}
+      {#each data.picks as e, i (e.key)}<EventCard event={e} showReasons onVote={voted} hero={i === 0} />{/each}
     </div>
     <p class="muted small foot">Ranked from {data.total} events. 👍 and 👎 teach it what you like. Everything is stored on your own server.</p>
   {/if}

@@ -1,4 +1,5 @@
 <script>
+  import Skyline from '#lib/components/Skyline.svelte';
   import { onMount } from 'svelte';
   import { api } from '#lib/api.js';
   import { settings, toggleFavouriteStop, toggleFavouriteService, isFavouriteStop } from '#lib/settings.svelte.js';
@@ -74,7 +75,8 @@
 </script>
 
 <div class="page">
-  <div class="page-head">
+  <div class="page-head hero">
+    <Skyline />
     <div>
       <h1>Plan</h1>
       <p class="sub">

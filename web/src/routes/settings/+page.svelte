@@ -1,4 +1,5 @@
 <script>
+  import Skyline from '#lib/components/Skyline.svelte';
   import { onMount } from 'svelte';
   import maplibregl from '#lib/map/maplibre.js';
   import { api } from '#lib/api.js';
@@ -86,7 +87,8 @@
 </script>
 
 <div class="page">
-  <div class="page-head">
+  <div class="page-head hero">
+    <Skyline />
     <div>
       <h1>Settings</h1>
       <p class="sub">Your name, home and interests stay on your own server (in the data volume), never in the code or the repo.</p>

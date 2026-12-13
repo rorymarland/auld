@@ -9,13 +9,13 @@ import { join, resolve, relative } from 'node:path';
 import { config, sourcesSummary } from './config.js';
 import { getSettings, saveSettings, listTrips, saveTrip, deleteTrip } from './db.js';
 import { subscribe, clientCount } from './hub.js';
-import { startTransit, vehicleState, getStops, getDepartures, nearbyStops, replay, pulse, ghosts, isDemo } from './transit.js';
+import { startTransit, vehicleState, getStops, getDepartures, nearbyStops, replay, pulse, ghosts, isDemo, recentTrails } from './transit.js';
 import { startEvents, allEvents, filterEvents, categoryCounts, eventsMeta } from './events.js';
 import { scoreEvents, recordFeedback, embeddingSimilarities, SYNONYMS } from './foryou.js';
 import { annotateBoard } from './planner.js';
 import { startScheduler, checkTrip, sendDigest, homeKey } from './scheduler.js';
 import { notify, channels } from './notify.js';
-import { getWeather, getAir, getRivers, getHeritage, heritageKey } from './sources/city.js';
+import { getWeather, getAir, getRivers, getHeritage, heritageKey, getRadar } from './sources/city.js';
 
 const app = new Hono();
 
@@ -79,6 +79,7 @@ app.get('/api/stops/:code/departures', async (c) => {
   const board = await getDepartures(code);
   return c.json(annotateBoard({ ...board, lat: stop?.lat, lon: stop?.lon }, stop, getSettings()));
 });
+app.get('/api/recent', (c) => c.json(recentTrails()));
 app.get('/api/ghosts', async (c) => c.json(await ghosts()));
 app.get('/api/replay', (c) => c.json(replay(+c.req.query('hours') || 3)));
 app.get('/api/pulse', (c) => c.json(pulse(+c.req.query('hours') || 24)));
@@ -116,6 +117,7 @@ app.get('/api/city', async (c) => {
   const v = (r) => (r.status === 'fulfilled' ? r.value : null);
   return c.json({ weather: v(weather), air: v(air), rivers: v(rivers), pulse: pulse(24) });
 });
+app.get('/api/radar', async (c) => c.json(await getRadar('latest')));
 app.get('/api/heritage', async (c) => {
   const key = heritageKey(c.req.query('bbox') || '');
   return c.json(key ? await getHeritage(key) : []);

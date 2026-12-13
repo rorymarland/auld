@@ -2,7 +2,7 @@
   import { when } from '#lib/format.js';
   import { api } from '#lib/api.js';
 
-  let { event, showReasons = false, onVote = null } = $props();
+  let { event, showReasons = false, onVote = null, hero = false } = $props();
   // svelte-ignore state_referenced_locally
   let vote = $state(event.vote || 0);
 
@@ -24,7 +24,8 @@
   );
 </script>
 
-<article class="event card fade-in" class:liked={vote > 0}>
+<article class="event card fade-in" class:liked={vote > 0} class:hero>
+  {#if hero}<span class="ribbon">Top pick</span>{/if}
   {#if event.image}
     <img src={event.image} alt="" loading="lazy" onerror={(e) => e.currentTarget.remove()} />
   {/if}
@@ -57,6 +58,13 @@
   .event { padding: 0; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.25s var(--ease), box-shadow 0.25s; }
   .event:hover { transform: translateY(-2px); }
   .event.liked { border-color: var(--accent); }
+  .hero { grid-column: 1 / -1; flex-direction: row; min-height: 240px; position: relative; background: linear-gradient(120deg, var(--accent-soft), var(--card) 55%); }
+  .hero img { width: 42%; height: auto; min-height: 240px; }
+  .hero .body { padding: 26px 28px; gap: 10px; }
+  .hero h3 { font-size: 1.7rem; }
+  .hero .desc { -webkit-line-clamp: 4; line-clamp: 4; font-size: 1rem; }
+  .ribbon { position: absolute; top: 14px; right: 14px; background: linear-gradient(135deg, #db2777, var(--accent)); color: #fff; font-weight: 700; font-size: 0.75rem; padding: 4px 12px; border-radius: 999px; z-index: 1; box-shadow: 0 4px 14px rgba(219, 39, 119, 0.35); }
+  @media (max-width: 700px) { .hero { flex-direction: column; } .hero img { width: 100%; min-height: 180px; } }
   img { width: 100%; height: 150px; object-fit: cover; display: block; background: var(--bg-2); }
   .body { padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
   .meta { display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; color: var(--accent); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }

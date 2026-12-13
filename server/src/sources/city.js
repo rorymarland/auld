@@ -152,6 +152,19 @@ export const getRivers = cached(15 * 60e3, async () => {
   return { gauges, rain, updated: Date.now() };
 });
 
+// ---------------------------------------------------------------- rain radar (RainViewer)
+
+// Free for personal use, credited in the UI. Past two hours in 10-minute
+// frames; tiles stop at zoom 7, so the map stretches them (soft, which suits rain).
+export const getRadar = cached(5 * 60e3, async () => {
+  const d = await fetchJson('https://api.rainviewer.com/public/weather-maps.json');
+  return {
+    host: d.host,
+    frames: (d.radar?.past || []).map((f) => ({ time: f.time * 1000, path: f.path })),
+    maxZoom: 7,
+  };
+});
+
 // ---------------------------------------------------------------- heritage (Historic Environment Scotland)
 
 const HES = 'https://inspire.hes.scot/arcgis/rest/services/HES/Listed_Buildings/MapServer/0/query';

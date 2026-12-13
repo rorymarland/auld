@@ -7,9 +7,12 @@
   import { settings, loadSettings, applyTheme } from '#lib/settings.svelte.js';
   import { live, connectLive } from '#lib/live.svelte.js';
   import GunWatch from '#lib/components/GunWatch.svelte';
+  import Palette from '#lib/components/Palette.svelte';
 
   let { children } = $props();
   let failed = $state(false);
+  let paletteOpen = $state(false);
+  const kiosk = $derived(page.url.pathname.startsWith('/board'));
 
   const tabs = [
     { href: '/', label: 'Live', icon: 'M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z' },
@@ -32,6 +35,7 @@
   const isActive = (href) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
 </script>
 
+{#if !kiosk}
 <nav class="nav glass" aria-label="Main">
   <a class="brand" href="/" aria-label="Auld home">
     <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M3 27h26v2H3zM5 27V15h3v-3h2v3h2v-5h2V7h4v3h2v5h2v-3h2v3h3v12h-6v-5a3 3 0 0 0-6 0v5z" /></svg>
@@ -45,6 +49,10 @@
       </a>
     {/each}
   </div>
+  <button class="search" onclick={() => (paletteOpen = true)} aria-label="Search (⌘K)" title="Search (⌘K)">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+    <kbd>⌘K</kbd>
+  </button>
   <div class="status">
     {#if live.demo}
       <span class="pill demo" title="Add TRACKER_API_KEY to see real buses"><span class="dot"></span>Demo buses</span>
@@ -53,12 +61,15 @@
     {/if}
   </div>
 </nav>
+{/if}
+
+<Palette bind:open={paletteOpen} />
 
 {#if failed}
   <div class="offline">Can’t reach the Auld server. Is the container running?</div>
 {/if}
 
-<main class:full={page.url.pathname === '/'}>
+<main class:full={page.url.pathname === '/' || kiosk}>
   {@render children()}
 </main>
 
@@ -73,13 +84,18 @@
   .tabs a:hover { background: var(--bg-2); color: var(--ink); }
   .tabs a.active { background: var(--accent); color: #fff; }
   .status { padding: 0 6px; }
+  .search { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink-2); padding: 6px 10px; border-radius: 999px; cursor: pointer; }
+  .search:hover { border-color: var(--accent); color: var(--accent); }
+  .search kbd { font-family: inherit; font-size: 0.72rem; color: var(--ink-3); }
+  .nav { border: 1px solid transparent; background: linear-gradient(var(--glass), var(--glass)) padding-box, linear-gradient(120deg, rgba(109, 63, 166, 0.45), rgba(219, 39, 119, 0.3), rgba(15, 124, 134, 0.4)) border-box; }
   main { padding-top: 70px; }
   main.full { padding-top: 0; }
   .offline { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 40; background: var(--bad); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 0.9rem; }
 
   @media (max-width: 860px) {
     .nav { top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); padding: 6px; }
-    .brand, .status { display: none; }
+    .brand, .status, .search kbd { display: none; }
+    .search { padding: 6px 9px; }
     .tabs a { flex-direction: column; gap: 2px; padding: 6px 10px; font-size: 0.68rem; }
     main { padding-top: 0; }
   }

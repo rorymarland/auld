@@ -16,6 +16,21 @@ Light by default (dark is available), installable on your phone's home screen, a
 - **One O'Clock Gun:** smoke rings over the Castle at 13:00 on firing days (not Sundays, Christmas Day or Good Friday). Add `?gun` to the URL to preview it.
 - **Haar and frost:** sea fog drifts over the map when visibility drops, and an icy edge appears when it's freezing.
 
+**Look and feel**
+- **Sky light:** the map follows the real sun over Edinburgh. Golden hour washes it amber, twilight turns it violet, and after dark the streets dim while every vehicle glows in its own colour with luminous trails. Preview any of them with `?sky=night`, `?sky=golden` and so on.
+- **3D, orbit and Ride along:** tilt the city into 3D, let the camera drift slowly around it, or pick any bus or tram and have the camera follow it through the streets.
+- **Colour by service, speed or punctuality:** speed reveals where traffic is crawling; punctuality shows which buses are early or late.
+- **Rain radar:** the last two hours of rain as an animated loop (RainViewer).
+- **Walk rings:** 5 to 20 minute walking rings around home.
+- **Today on the map:** tonight's events as pins, plus a slow ticker along the bottom.
+- **Bunching:** same-route buses running nose to tail get a throbbing red link, with a live count on the City page.
+- **Instant trails:** trails appear the moment you open the page, from the server's last few minutes.
+
+**Experimental**
+- **♪ Listen:** the live network as generative music. Each bus that moves plays a soft note: pitch from how far north it is, stereo position from east to west, brightness from speed. Trams ring a bell, bunched buses play an uneasy pair, and a slow, tape-wobbly drone sits underneath (with rain noise when it's raining).
+- **Departure board** (`/board`): a split-flap board of your stops for an iPad or TV, with clattering flaps, the time, weather and your picks. Full screen with the screen kept awake.
+- **⌘K command palette:** jump to any stop, service, event or page, or trigger party tricks (radar, 3D, ride a tram, fire the gun, preview the night).
+
 **Plan**
 - Favourite stops become live boards showing **when to leave**: walking time from home at your pace, plus a buffer, shown as *Leave in 4 min*, *Leave now* or *Too late to walk*.
 - **Leave Now nudges:** set a stop, services, days and time window, and Auld pushes "Leave in 3 min for the 23" to your phone and watch (ntfy), to Home Assistant, or speaks it on a speaker. It mentions if the bus is late and if rain is due.
@@ -108,6 +123,7 @@ cd server && npm test
 - **Rivers and rain:** SEPA time series API (Open Government Licence).
 - **Heritage:** Historic Environment Scotland (OGL). Contains HES and Ordnance Survey data © Crown copyright and database right.
 - **Weather and air:** [Open-Meteo](https://open-meteo.com) (CC BY 4.0), with air quality from CAMS. The DAQI score is indicative, not official.
+- **Rain radar:** weather data by [RainViewer](https://www.rainviewer.com) (free for personal use).
 - **Map:** [OpenFreeMap](https://openfreemap.org), © OpenStreetMap contributors.
 
 Auld is an independent personal project and is not affiliated with or endorsed by any of the above.

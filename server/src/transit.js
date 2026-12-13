@@ -6,13 +6,13 @@ import { db, getSettings } from './db.js';
 import { publish } from './hub.js';
 import { warnOnce } from './http.js';
 import { hmToMinutes, localParts } from './time.js';
-import { lerp } from './geo.js';
+import { lerp, haversine, bearing } from './geo.js';
 import * as tracker from './sources/tracker.js';
 import * as demo from './sources/demo.js';
 
 export const isDemo = () => !config.tracker.key || config.tracker.forceDemo;
 
-const state = { vehicles: [], updated: 0, error: null };
+const state = { vehicles: [], bunches: [], updated: 0, error: null };
 export const vehicleState = () => ({ ...state, demo: isDemo(), interval: config.tracker.vehicleIntervalS });
 
 export async function getStops() {
@@ -37,13 +37,73 @@ export async function nearbyStops(point, radiusM = 600, limit = 12) {
 
 let lastSample = 0;
 
+// Short in-memory history per vehicle: gives new pages instant trails and
+// lets us work out speed and bus bunching.
+const history = new Map(); // id -> [{ t, lat, lon }]
+const HISTORY_MS = 4 * 60e3;
+
+function remember(vehicles, t) {
+  const seen = new Set();
+  for (const v of vehicles) {
+    seen.add(v.id);
+    let h = history.get(v.id);
+    if (!h) history.set(v.id, (h = []));
+    const last = h.at(-1);
+    if (last && haversine(last, v) > 1500) h.length = 0; // teleport: start afresh
+    h.push({ t, lat: v.lat, lon: v.lon });
+    while (h.length && h[0].t < t - HISTORY_MS) h.shift();
+    const prev = h.length > 1 ? h[h.length - 2] : null;
+    v.speedKmh = prev ? Math.round((haversine(prev, v) / ((t - prev.t) / 1000)) * 3.6) : null;
+  }
+  for (const id of history.keys()) if (!seen.has(id)) history.delete(id);
+}
+
+export function recentTrails() {
+  const trails = {};
+  for (const [id, h] of history) if (h.length > 1) trails[id] = h.map((p) => [p.lon, p.lat, p.t]);
+  return { now: Date.now(), trails };
+}
+
+// Bus bunching: two vehicles on the same service, going the same way, close
+// together. The classic "nothing for 20 minutes, then three at once".
+export function findBunches(vehicles, maxM = 350) {
+  const groups = new Map();
+  for (const v of vehicles) {
+    if (v.mode === 'tram' || !v.service) continue;
+    const key = `${v.service}|${v.direction || ''}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(v);
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i];
+        const b = list[j];
+        const d = haversine(a, b);
+        if (d > maxM || d < 5) continue;
+        // without a direction field, require similar headings
+        if (!a.direction && a.heading != null && b.heading != null) {
+          const diff = Math.abs(((a.heading - b.heading + 540) % 360) - 180);
+          if (diff > 50) continue;
+        }
+        out.push({ service: a.service, a: a.id, b: b.id, distance: Math.round(d), lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 });
+      }
+    }
+  }
+  return out;
+}
+
 async function poll() {
   try {
     const vehicles = isDemo() ? demo.demoVehicles() : await tracker.fetchVehicles();
+    const now = Date.now();
+    remember(vehicles, now);
     state.vehicles = vehicles;
-    state.updated = Date.now();
+    state.updated = now;
     state.error = null;
-    publish('vehicles', { vehicles, updated: state.updated, demo: isDemo(), interval: config.tracker.vehicleIntervalS });
+    state.bunches = findBunches(vehicles);
+    publish('vehicles', { vehicles, bunches: state.bunches, updated: state.updated, demo: isDemo(), interval: config.tracker.vehicleIntervalS });
     recordPulse(vehicles.length);
     if (Date.now() - lastSample >= config.replay.sampleS * 1000) {
       lastSample = Date.now();

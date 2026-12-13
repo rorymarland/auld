@@ -8,7 +8,7 @@
 
 import maplibregl from './maplibre.js';
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { ScatterplotLayer, TextLayer, IconLayer } from '@deck.gl/layers';
+import { ScatterplotLayer, TextLayer, IconLayer, LineLayer } from '@deck.gl/layers';
 import { TripsLayer } from '@deck.gl/geo-layers';
 import { serviceColour } from './colours.js';
 
@@ -17,11 +17,45 @@ const BASE = Date.now();
 const nowS = () => (Date.now() - BASE) / 1000;
 const TRAIL_S = 100;
 const FONT = 'Inter, "SF Pro Text", system-ui, -apple-system, "Segoe UI", sans-serif';
+const ADDITIVE = {
+  depthCompare: 'always',
+  blendColorOperation: 'add',
+  blendColorSrcFactor: 'src-alpha',
+  blendColorDstFactor: 'one',
+  blendAlphaOperation: 'add',
+  blendAlphaSrcFactor: 'one',
+  blendAlphaDstFactor: 'one',
+};
 
-// Vehicle markers: a disc with a point on the side it's heading towards, so
-// overlapping vehicles and their trails stay easy to tell apart. One small
-// SVG per colour, cached and packed into deck.gl's icon atlas.
-const ICON = 48; // drawing units; the disc centre is the rotation anchor
+// ------------------------------------------------------------ colour modes
+
+const SPEED_RAMP = [
+  [4, [220, 38, 38]], // crawling
+  [10, [234, 88, 12]],
+  [18, [234, 179, 8]],
+  [30, [22, 163, 74]],
+  [Infinity, [8, 145, 178]], // flying
+];
+const speedColour = (k) => (k == null ? [148, 148, 160] : SPEED_RAMP.find(([max]) => k < max)[1]);
+function delayColour(s) {
+  if (s == null) return [148, 148, 160];
+  if (s < -90) return [37, 99, 235]; // early
+  if (s <= 120) return [22, 163, 74]; // on time
+  if (s <= 300) return [234, 179, 8]; // a bit late
+  return [220, 38, 38]; // late
+}
+
+export const COLOUR_MODES = {
+  service: { label: 'Service', legend: null },
+  speed: { label: 'Speed', legend: [['< 4 km/h', SPEED_RAMP[0][1]], ['< 10', SPEED_RAMP[1][1]], ['< 18', SPEED_RAMP[2][1]], ['< 30', SPEED_RAMP[3][1]], ['30+', SPEED_RAMP[4][1]]] },
+  delay: { label: 'Punctuality', legend: [['Early', [37, 99, 235]], ['On time', [22, 163, 74]], ['2–5 late', [234, 179, 8]], ['5+ late', [220, 38, 38]]] },
+};
+
+// ------------------------------------------------------------ marker icons
+
+// A disc with a point on the side it's heading towards. One small SVG per
+// colour, cached and packed into deck.gl's icon atlas.
+const ICON = 48;
 const CX = 24;
 const CY = 27;
 const icons = new Map();
@@ -41,26 +75,38 @@ function markerIcon(rgb, pointed, dark) {
   return icon;
 }
 
+const shortestTurn = (from, to) => ((to - from + 540) % 360) - 180;
+
 export class LiveMap {
-  constructor(container, { theme = 'light', styleUrl, center = [-3.1883, 55.9533], zoom = 12.4, onPick = () => {}, onViewChange = () => {} } = {}) {
+  constructor(container, { theme = 'light', styleUrl, center = [-3.1883, 55.9533], zoom = 12.4, onPick = () => {}, onViewChange = () => {}, onFollowEnd = () => {} } = {}) {
     this.theme = theme;
     this.styleUrl = styleUrl;
     this.onPick = onPick;
     this.onViewChange = onViewChange;
+    this.onFollowEnd = onFollowEnd;
     this.entries = new Map();
+    this.seeds = new Map();
     this.trailVersion = 0;
     this.ghosts = [];
+    this.bunches = [];
     this.stops = [];
     this.heritage = [];
+    this.events = [];
     this.favStops = new Set();
     this.favServices = new Set();
     this.home = null;
-    this.layers = { trails: true, stops: true, heritage: true, ghosts: true };
-    this.filter = null; // service number to spotlight
+    this.walkKmh = 4.8;
+    this.layers = { trails: true, stops: true, heritage: true, ghosts: true, events: true, rings: true, bunching: true };
+    this.colourMode = 'service';
+    this.night = 0;
+    this.filter = null;
     this.selectedId = null;
-    this.replay = null; // { trips, duration, time }
+    this.followId = null;
+    this.orbit = false;
+    this.replay = null;
     this.gunAt = 0;
     this.interval = 20;
+    this.radar = null; // { host, frames, index, on }
 
     this.map = new maplibregl.Map({
       container,
@@ -68,10 +114,9 @@ export class LiveMap {
       center,
       zoom,
       minZoom: 9,
-      maxZoom: 18,
+      maxZoom: 18.5,
+      maxPitch: 75,
       attributionControl: { compact: true },
-      dragRotate: true,
-      pitchWithRotate: true,
     });
     this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
     this.overlay = new MapboxOverlay({
@@ -87,12 +132,26 @@ export class LiveMap {
     });
     this.map.addControl(this.overlay);
     this.map.on('moveend', () => this.onViewChange(this.view()));
+    this.map.on('style.load', () => {
+      this.applyTint();
+      this.applyRadar();
+    });
+    const stopCamera = (e) => {
+      if (!e.originalEvent) return;
+      if (this.followId) {
+        this.followId = null;
+        this.onFollowEnd();
+      }
+      this.orbit = false;
+    };
+    this.map.on('dragstart', stopCamera);
+    this.map.on('wheel', stopCamera);
     this.raf = requestAnimationFrame(this.frame);
   }
 
   view() {
     const b = this.map.getBounds();
-    return { zoom: this.map.getZoom(), bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
+    return { zoom: this.map.getZoom(), pitch: this.map.getPitch(), bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
   }
 
   setTheme(theme, styleUrl) {
@@ -107,10 +166,36 @@ export class LiveMap {
     this.map.flyTo({ center: [lon, lat], zoom, speed: 1.2, curve: 1.5, essential: true });
   }
 
+  // ------------------------------------------------------------ camera
+
+  set3D(on) {
+    this.map.easeTo({ pitch: on ? 58 : 0, bearing: on ? -18 : 0, zoom: Math.max(this.map.getZoom(), on ? 14.2 : 0), duration: 1600, essential: true });
+  }
+
+  setOrbit(on) {
+    this.orbit = on;
+    if (on && this.map.getPitch() < 30) this.set3D(true);
+  }
+
+  follow(id) {
+    this.followId = id;
+    this.followBearing = this.map.getBearing();
+    this.followStart = nowS();
+    this.orbit = false;
+  }
+
   // ------------------------------------------------------------ data in
 
-  updateVehicles({ vehicles, interval }) {
+  seedTrails({ now, trails }) {
+    const t = nowS();
+    for (const [id, pts] of Object.entries(trails || {})) {
+      this.seeds.set(id, pts.map(([lon, lat, ms]) => [[lon, lat], t - (now - ms) / 1000]));
+    }
+  }
+
+  updateVehicles({ vehicles, interval, bunches }) {
     this.interval = interval || this.interval;
+    if (bunches) this.bunches = bunches;
     const t = nowS();
     const glide = this.interval * 1.08; // slightly longer than the poll, so motion never pauses
     const seen = new Set();
@@ -118,7 +203,19 @@ export class LiveMap {
       seen.add(v.id);
       let e = this.entries.get(v.id);
       if (!e) {
-        e = { id: v.id, v, from: [v.lon, v.lat], to: [v.lon, v.lat], t0: t, dur: 0.001, trail: [[v.lon, v.lat]], times: [t], missed: 0, born: t };
+        const seed = this.seeds.get(v.id);
+        this.seeds.delete(v.id);
+        e = { id: v.id, v, from: [v.lon, v.lat], to: [v.lon, v.lat], t0: t, dur: 0.001, trail: [[v.lon, v.lat]], times: [t], missed: 0, born: seed ? t - 5 : t, fixAt: t };
+        if (seed?.length > 1) {
+          // pick up the trail from the server's recent history, then glide on
+          const last = seed.at(-1);
+          e.trail = seed.map((p) => p[0]).concat([[v.lon, v.lat]]);
+          e.times = seed.map((p) => p[1]).concat([t + glide]);
+          e.from = last[0];
+          e.dur = glide;
+          e.trail[e.trail.length - 2] = last[0];
+          e.times[e.times.length - 2] = t;
+        }
         this.entries.set(v.id, e);
         continue;
       }
@@ -126,8 +223,8 @@ export class LiveMap {
       const jump = Math.hypot(cur[0] - v.lon, (cur[1] - v.lat) * 1.8);
       e.v = v;
       e.missed = 0;
+      e.fixAt = t;
       if (jump > 0.03) {
-        // teleport (depot, new journey or bad fix): do not draw a streak across the city
         e.from = e.to = [v.lon, v.lat];
         e.trail = [[v.lon, v.lat]];
         e.times = [t];
@@ -138,14 +235,12 @@ export class LiveMap {
       e.to = [v.lon, v.lat];
       e.t0 = t;
       e.dur = glide;
-      // trail: keep points younger than the trail length, end at the target
       e.trail.push(e.to);
       e.times.push(t + glide);
       while (e.times.length > 2 && e.times[1] < t - TRAIL_S) {
         e.trail.shift();
         e.times.shift();
       }
-      // the point we glide from must sit at "now" so the trail meets the body
       e.trail[e.trail.length - 2] = cur;
       e.times[e.times.length - 2] = t;
     }
@@ -155,33 +250,119 @@ export class LiveMap {
     this.trailVersion++;
   }
 
-  setGhosts(g) {
-    this.ghosts = g || [];
-  }
-  setStops(s) {
-    this.stops = s || [];
-  }
-  setHeritage(h) {
-    this.heritage = h || [];
-  }
+  setGhosts(g) { this.ghosts = g || []; }
+  setStops(s) { this.stops = s || []; }
+  setHeritage(h) { this.heritage = h || []; }
+  setEvents(ev) { this.events = (ev || []).filter((e) => e.lat != null && e.lon != null); }
   setFavourites(stops, services) {
     this.favStops = new Set((stops || []).map((s) => s.code));
     this.favServices = new Set((services || []).map(String));
   }
-  setHome(home) {
+  setHome(home, walkKmh) {
     this.home = home;
+    if (walkKmh) this.walkKmh = walkKmh;
   }
-  setLayers(l) {
-    this.layers = { ...this.layers, ...l };
+  setLayers(l) { this.layers = { ...this.layers, ...l }; }
+  setFilter(service) { this.filter = service || null; }
+  setColourMode(m) {
+    this.colourMode = m;
+    this.trailVersion++;
   }
-  setFilter(service) {
-    this.filter = service || null;
+  setNight(n) { this.night = n; }
+
+  // Sky light: tint the base map only (under labels and everything that moves),
+  // so after dark the streets dim while vehicles stay bright.
+  setTint(rgba) {
+    this.tint = rgba;
+    this.applyTint();
   }
-  fireGun() {
-    this.gunAt = nowS();
+
+  applyTint() {
+    const m = this.map;
+    const style = m.getStyle?.();
+    if (!style) return;
+    const parsed = /rgba?\(([^)]+)\)/.exec(this.tint || '');
+    const [r, g, b, a] = parsed ? parsed[1].split(',').map(Number) : [0, 0, 0, 0];
+    const colour = `rgb(${r}, ${g}, ${b})`;
+    const opacity = parsed ? Math.min(0.55, (a ?? 1) * 1.25) : 0;
+    if (!m.getSource('sky-tint')) {
+      m.addSource('sky-tint', {
+        type: 'geojson',
+        data: { type: 'Feature', geometry: { type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]] } },
+      });
+      const firstSymbol = style.layers.find((l) => l.type === 'symbol')?.id;
+      m.addLayer({ id: 'sky-tint', type: 'fill', source: 'sky-tint', paint: { 'fill-color': colour, 'fill-opacity': opacity, 'fill-opacity-transition': { duration: 3000 }, 'fill-color-transition': { duration: 3000 } } }, firstSymbol);
+    } else {
+      m.setPaintProperty('sky-tint', 'fill-color', colour);
+      m.setPaintProperty('sky-tint', 'fill-opacity', opacity);
+    }
   }
-  setReplay(r) {
-    this.replay = r;
+  fireGun() { this.gunAt = nowS(); }
+  setReplay(r) { this.replay = r; }
+
+  vehiclePosition(id) {
+    const e = this.entries.get(id);
+    return e ? this.position(e, nowS()) : null;
+  }
+
+  colourOf(v) {
+    if (this.colourMode === 'speed') return speedColour(v.speedKmh);
+    if (this.colourMode === 'delay') return delayColour(v.delayS);
+    return serviceColour(v.service, v.mode);
+  }
+
+  // ------------------------------------------------------------ rain radar
+
+  setRadar(data, on) {
+    if (data) this.radar = { host: data.host, frames: data.frames, index: -1, on, startedAt: performance.now() };
+    else if (this.radar) {
+      this.radar.on = on;
+      this.radar.startedAt = performance.now();
+      this.radar.index = -1;
+    }
+    this.applyRadar();
+  }
+
+  applyRadar() {
+    const r = this.radar;
+    const m = this.map;
+    const style = m.getStyle?.();
+    if (!style) return;
+    for (const l of style.layers.filter((l) => l.id.startsWith('radar-'))) m.removeLayer(l.id);
+    for (const id of Object.keys(style.sources || {}).filter((id) => id.startsWith('radar-'))) m.removeSource(id);
+    if (!r?.on || !r.frames.length) return;
+    // insert below place labels so street names stay readable
+    const firstSymbol = m.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+    r.frames.forEach((f, i) => {
+      m.addSource(`radar-${i}`, {
+        type: 'raster',
+        tiles: [`${r.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`],
+        tileSize: 256,
+        maxzoom: 7,
+        attribution: '<a href="https://www.rainviewer.com" target="_blank">Weather data by RainViewer</a>',
+      });
+      m.addLayer(
+        { id: `radar-${i}`, type: 'raster', source: `radar-${i}`, paint: { 'raster-opacity': 0, 'raster-opacity-transition': { duration: 350 }, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } },
+        firstSymbol,
+      );
+    });
+    r.index = -1;
+  }
+
+  radarTick() {
+    const r = this.radar;
+    if (!r?.on || !r.frames.length) return null;
+    // loop the last two hours every ~7 s, pausing on the newest frame
+    const n = r.frames.length;
+    const step = Math.floor((performance.now() - r.startedAt) / 550) % (n + 5);
+    const idx = Math.min(step, n - 1);
+    if (idx !== r.index) {
+      for (let i = 0; i < n; i++) {
+        if (this.map.getLayer(`radar-${i}`)) this.map.setPaintProperty(`radar-${i}`, 'raster-opacity', i === idx ? 0.62 : 0);
+      }
+      r.index = idx;
+    }
+    return r.frames[idx]?.time ?? null;
   }
 
   // ------------------------------------------------------------ animation
@@ -195,24 +376,87 @@ export class LiveMap {
     this.raf = requestAnimationFrame(this.frame);
     if (document.hidden) return;
     try {
+      this.radarFrame = this.radarTick();
+      this.camera();
       this.overlay.setProps({ layers: this.replay ? this.replayLayers() : this.liveLayers() });
     } catch (err) {
       console.error(err);
     }
   };
 
+  camera() {
+    if (this.followId) {
+      const e = this.entries.get(this.followId);
+      if (!e) {
+        this.followId = null;
+        this.onFollowEnd();
+        return;
+      }
+      const pos = this.position(e, nowS());
+      const target = e.v.heading ?? this.followBearing;
+      this.followBearing += shortestTurn(this.followBearing, target) * 0.02;
+      const settle = Math.min(1, (nowS() - this.followStart) / 2.5);
+      const c = this.map.getCenter();
+      const ease = 0.08 + settle * 0.5;
+      this.map.jumpTo({
+        center: [c.lng + (pos[0] - c.lng) * ease, c.lat + (pos[1] - c.lat) * ease],
+        bearing: this.followBearing,
+        pitch: this.map.getPitch() + (64 - this.map.getPitch()) * 0.04,
+        zoom: this.map.getZoom() + (16.6 - this.map.getZoom()) * 0.04,
+      });
+    } else if (this.orbit && !this.map.isMoving()) {
+      this.map.setBearing(this.map.getBearing() + 0.06);
+    }
+  }
+
   liveLayers() {
     const t = nowS();
     const zoom = this.map.getZoom();
+    const dark = this.theme === 'dark';
+    const night = this.night;
     const list = [...this.entries.values()];
     const vis = this.filter ? list.filter((e) => e.v.service === this.filter) : list;
     for (const e of vis) {
       e.pos = this.position(e, t);
-      e.alpha = Math.min(1, (t - e.born) / 1.2); // fade in on arrival
+      e.alpha = Math.min(1, (t - e.born) / 1.2);
     }
-    const colour = (e, a = 255) => [...serviceColour(e.v.service, e.v.mode), Math.round(a * (e.alpha ?? 1))];
+    const colour = (e, a = 255) => [...this.colourOf(e.v), Math.round(a * (e.alpha ?? 1))];
     const pulse = (Math.sin(t * 2.4) + 1) / 2;
     const layers = [];
+
+    // walking-time rings around home
+    if (this.layers.rings && this.home && zoom >= 12.5) {
+      const mPerMin = (this.walkKmh * 1000) / 60 / 1.3;
+      const rings = [5, 10, 15, 20].map((m) => ({ m, r: m * mPerMin }));
+      layers.push(
+        new ScatterplotLayer({
+          id: 'rings',
+          data: rings,
+          getPosition: () => [this.home.lon, this.home.lat],
+          getRadius: (d) => d.r,
+          radiusUnits: 'meters',
+          filled: true,
+          stroked: true,
+          getFillColor: (d) => [37, 99, 235, d.m === 5 ? 14 : 6],
+          getLineColor: [37, 99, 235, 110],
+          lineWidthMinPixels: 1.2,
+        }),
+        new TextLayer({
+          id: 'ring-labels',
+          data: rings,
+          getPosition: (d) => [this.home.lon, this.home.lat + d.r / 111320],
+          getText: (d) => `${d.m} min walk`,
+          getSize: 11,
+          getColor: [37, 99, 235, 220],
+          fontFamily: FONT,
+          fontWeight: 600,
+          getPixelOffset: [0, -8],
+          background: true,
+          getBackgroundColor: dark ? [20, 22, 26, 200] : [255, 255, 255, 210],
+          backgroundPadding: [5, 2],
+        }),
+      );
+    }
 
     if (this.layers.stops && zoom >= 14.2) {
       layers.push(
@@ -222,7 +466,7 @@ export class LiveMap {
           getPosition: (s) => [s.lon, s.lat],
           getRadius: (s) => (this.favStops.has(s.code) ? 6 : 4),
           radiusUnits: 'pixels',
-          getFillColor: (s) => (this.favStops.has(s.code) ? [200, 162, 74, 255] : this.theme === 'dark' ? [40, 44, 52, 255] : [255, 255, 255, 255]),
+          getFillColor: (s) => (this.favStops.has(s.code) ? [200, 162, 74, 255] : dark ? [40, 44, 52, 255] : [255, 255, 255, 255]),
           getLineColor: (s) => (this.favStops.has(s.code) ? [255, 255, 255, 255] : [120, 120, 130, 200]),
           stroked: true,
           lineWidthMinPixels: 1.5,
@@ -251,6 +495,34 @@ export class LiveMap {
       );
     }
 
+    // what's on today, as gently pulsing pins
+    if (this.layers.events && this.events.length && zoom >= 12) {
+      layers.push(
+        new ScatterplotLayer({
+          id: 'event-halo',
+          data: this.events,
+          getPosition: (e) => [e.lon, e.lat],
+          getRadius: 9 + pulse * 5,
+          radiusUnits: 'pixels',
+          getFillColor: [236, 72, 153, 40],
+          updateTriggers: { getRadius: pulse },
+        }),
+        new ScatterplotLayer({
+          id: 'events',
+          data: this.events,
+          getPosition: (e) => [e.lon, e.lat],
+          getRadius: 6,
+          radiusUnits: 'pixels',
+          getFillColor: [236, 72, 153, 240],
+          getLineColor: [255, 255, 255, 255],
+          stroked: true,
+          lineWidthMinPixels: 2,
+          pickable: true,
+          onClick: (info) => this.onPick({ type: 'event', event: info.object }),
+        }),
+      );
+    }
+
     if (this.layers.trails) {
       layers.push(
         new TripsLayer({
@@ -258,17 +530,36 @@ export class LiveMap {
           data: vis,
           getPath: (e) => e.trail,
           getTimestamps: (e) => e.times,
-          getColor: (e) => serviceColour(e.v.service, e.v.mode),
-          opacity: this.theme === 'dark' ? 0.75 : 0.55,
+          getColor: (e) => this.colourOf(e.v),
+          opacity: dark ? 0.75 : 0.5 + night * 0.35,
           widthMinPixels: zoom > 14 ? 4 : 3,
           capRounded: true,
           jointRounded: true,
           fadeTrail: true,
           trailLength: TRAIL_S,
           currentTime: t,
-          updateTriggers: { getPath: this.trailVersion, getTimestamps: this.trailVersion, getColor: this.trailVersion },
+          updateTriggers: { getPath: this.trailVersion, getTimestamps: this.trailVersion, getColor: [this.trailVersion, this.colourMode] },
         }),
       );
+      if (night > 0.3) {
+        layers.push(
+          new TripsLayer({
+            id: 'trails-glow',
+            data: vis,
+            getPath: (e) => e.trail,
+            getTimestamps: (e) => e.times,
+            getColor: (e) => this.colourOf(e.v),
+            opacity: 0.22 * night,
+            widthMinPixels: zoom > 14 ? 12 : 9,
+            capRounded: true,
+            jointRounded: true,
+            fadeTrail: true,
+            trailLength: TRAIL_S * 0.7,
+            currentTime: t,
+            updateTriggers: { getPath: this.trailVersion, getTimestamps: this.trailVersion, getColor: [this.trailVersion, this.colourMode] },
+          }),
+        );
+      }
     }
 
     if (this.layers.ghosts && this.ghosts.length) {
@@ -300,7 +591,75 @@ export class LiveMap {
       );
     }
 
-    const selected = vis.find((e) => e.id === this.selectedId);
+    // bunched buses: a throbbing link between the pair
+    if (this.layers.bunching && this.bunches.length) {
+      const pairs = this.bunches
+        .map((b) => ({ b, a: this.entries.get(b.a)?.pos, c: this.entries.get(b.b)?.pos }))
+        .filter((p) => p.a && p.c && (!this.filter || p.b.service === this.filter));
+      layers.push(
+        new LineLayer({
+          id: 'bunch-links',
+          data: pairs,
+          getSourcePosition: (p) => p.a,
+          getTargetPosition: (p) => p.c,
+          getColor: [220, 38, 38, 120 + pulse * 120],
+          getWidth: 3 + pulse * 2,
+          widthUnits: 'pixels',
+          updateTriggers: { getSourcePosition: t, getTargetPosition: t, getColor: pulse, getWidth: pulse },
+        }),
+        new TextLayer({
+          id: 'bunch-labels',
+          data: zoom >= 13 ? pairs : [],
+          getPosition: (p) => [(p.a[0] + p.c[0]) / 2, (p.a[1] + p.c[1]) / 2],
+          getText: (p) => `${p.b.service}s bunched`,
+          getSize: 10,
+          getColor: [255, 255, 255, 255],
+          getPixelOffset: [0, -16],
+          fontFamily: FONT,
+          fontWeight: 700,
+          background: true,
+          getBackgroundColor: [220, 38, 38, 230],
+          backgroundPadding: [5, 2],
+          updateTriggers: { getPosition: t },
+        }),
+      );
+    }
+
+    // glow under vehicles after dark
+    if (night > 0.3) {
+      layers.push(
+        new ScatterplotLayer({
+          id: 'glow',
+          data: vis,
+          getPosition: (e) => e.pos,
+          getRadius: (e) => (e.v.mode === 'tram' ? 26 : 19),
+          radiusUnits: 'pixels',
+          getFillColor: (e) => colour(e, 62 * night),
+          updateTriggers: { getPosition: t, getFillColor: [t, this.colourMode] },
+        }),
+      );
+    }
+
+    // a soft ripple whenever a vehicle reports a fresh position
+    const pinging = vis.filter((e) => t - e.fixAt < 1.1 && t - e.born > 2);
+    if (pinging.length && zoom >= 12) {
+      layers.push(
+        new ScatterplotLayer({
+          id: 'pings',
+          data: pinging,
+          getPosition: (e) => e.pos,
+          getRadius: (e) => 10 + (t - e.fixAt) * 22,
+          radiusUnits: 'pixels',
+          filled: false,
+          stroked: true,
+          getLineColor: (e) => colour(e, 200 * (1 - (t - e.fixAt) / 1.1)),
+          lineWidthMinPixels: 1.5,
+          updateTriggers: { getPosition: t, getRadius: t, getLineColor: t },
+        }),
+      );
+    }
+
+    const selected = vis.find((e) => e.id === this.selectedId || e.id === this.followId);
     const highlighted = vis.filter((e) => this.favServices.has(e.v.service) || e === selected);
     if (highlighted.length) {
       layers.push(
@@ -308,31 +667,33 @@ export class LiveMap {
           id: 'halo',
           data: highlighted,
           getPosition: (e) => e.pos,
-          getRadius: (e) => (e === selected ? 20 : 15) + pulse * 3,
+          getRadius: (e) => (e === selected ? 22 : 15) + pulse * 3,
           radiusUnits: 'pixels',
-          getFillColor: (e) => colour(e, e === selected ? 70 : 40),
-          updateTriggers: { getPosition: t, getRadius: [t, this.selectedId] },
+          getFillColor: (e) => colour(e, e === selected ? 80 : 40),
+          updateTriggers: { getPosition: t, getRadius: [t, this.selectedId], getFillColor: [t, this.colourMode] },
         }),
       );
     }
 
-    const dark = this.theme === 'dark';
     const markerSize = (e) => (e.v.mode === 'tram' ? 40 : zoom < 11.5 ? 24 : 36);
+    const bearing = this.map.getBearing();
     layers.push(
       new IconLayer({
         id: 'vehicles',
         data: vis,
         getPosition: (e) => e.pos,
-        getIcon: (e) => markerIcon(serviceColour(e.v.service, e.v.mode), e.v.heading != null, dark),
-        getAngle: (e) => (e.v.heading == null ? 0 : -e.v.heading),
+        getIcon: (e) => markerIcon(this.colourOf(e.v), e.v.heading != null, dark),
+        // headings are compass bearings; markers face the screen, so allow for map rotation
+        getAngle: (e) => (e.v.heading == null ? 0 : -(e.v.heading - bearing)),
         getSize: markerSize,
         sizeUnits: 'pixels',
+        billboard: true,
         getColor: (e) => [255, 255, 255, Math.round(255 * e.alpha)],
         pickable: true,
-        updateTriggers: { getPosition: t, getAngle: t, getColor: t, getIcon: [this.trailVersion, dark], getSize: Math.round(zoom * 2) },
+        updateTriggers: { getPosition: t, getAngle: t, getColor: t, getIcon: [this.trailVersion, dark, this.colourMode], getSize: Math.round(zoom * 2) },
         onClick: (info) => {
           this.selectedId = info.object.id;
-          this.onPick({ type: 'vehicle', vehicle: info.object.v });
+          this.onPick({ type: 'vehicle', vehicle: info.object.v, id: info.object.id });
         },
       }),
     );
@@ -408,6 +769,21 @@ export class LiveMap {
         fadeTrail: true,
         trailLength: r.trail,
         currentTime: r.time,
+      }),
+      new TripsLayer({
+        id: 'replay-glow',
+        data: r.trips,
+        getPath: (d) => d.path,
+        getTimestamps: (d) => d.timestamps,
+        getColor: (d) => serviceColour(d.service, d.mode),
+        opacity: 0.18,
+        widthMinPixels: 9,
+        capRounded: true,
+        jointRounded: true,
+        fadeTrail: true,
+        trailLength: r.trail * 0.5,
+        currentTime: r.time,
+        parameters: ADDITIVE,
       }),
     ];
   }

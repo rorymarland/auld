@@ -63,8 +63,10 @@ const VEHICLES = CORRIDORS.flatMap((c, ci) =>
     corridor: ci,
     service: c.services[k % c.services.length],
     mode: c.mode,
-    offset: (k + 0.25 + ((ci * 7) % 5) / 10) / c.count, // staggered so opposite directions don't travel in pairs
-    speed: (c.kmh * (0.85 + ((k * 37) % 30) / 100) * 1000) / 3600, // m/s
+    // staggered so opposite directions don't travel in pairs; one Southside 3
+    // deliberately shadows another so bunching shows up in demo mode
+    offset: ci === 2 && k === 3 ? (0.25 + ((ci * 7) % 5) / 10) / c.count + 0.012 : (k + 0.25 + ((ci * 7) % 5) / 10) / c.count,
+    speed: (c.kmh * (ci === 2 && k === 3 ? 0.85 : 0.85 + ((k * 37) % 30) / 100) * 1000) / 3600, // m/s
     block: `D${ci}${k}`,
   })),
 );
