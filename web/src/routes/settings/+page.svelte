@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import maplibregl from '#lib/map/maplibre.js';
   import { api } from '#lib/api.js';
-  import { settings, saveSettings, mapStyleUrl, MAP_STYLES } from '#lib/settings.svelte.js';
+  import { settings, saveSettings, mapStyleUrl, MAP_STYLES, tiles } from '#lib/settings.svelte.js';
 
   let status = $state(null);
   let suggestions = $state([]);
@@ -13,12 +13,31 @@
   let map;
   let marker;
   let notifyResult = $state('');
+  let diag = $state(null);
+  const loadDiag = () => api.get('/diagnostics').then((d) => (diag = d)).catch(() => {});
+  const ago = (t) => {
+    if (!t) return 'never';
+    const s = Math.round((Date.now() - t) / 1000);
+    return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+  };
 
   const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+  async function rebuildTiles() {
+    await api.post('/tiles/rebuild', {}).catch(() => {});
+    tiles.building = true;
+    const t = setInterval(async () => {
+      const s = await api.get('/tiles').catch(() => null);
+      if (s) Object.assign(tiles, s);
+      if (s && !s.building) clearInterval(t);
+    }, 3000);
+  }
 
   onMount(() => {
     api.get('/status').then((s) => (status = s)).catch(() => {});
     api.get('/interest-suggestions').then((s) => (suggestions = s)).catch(() => {});
+    loadDiag();
+    const diagTimer = setInterval(loadDiag, 15000);
     map = new maplibregl.Map({
       container: mapEl,
       style: mapStyleUrl(),
@@ -27,7 +46,7 @@
       attributionControl: { compact: true },
     });
     map.on('click', (e) => setHome(e.lngLat.lat, e.lngLat.lng));
-    return () => map.remove();
+    return () => (map.remove(), clearInterval(diagTimer));
   });
 
   $effect(() => {
@@ -155,6 +174,20 @@
           <button class="chip" class:on={settings.mapStyle === v} onclick={async () => { await save({ mapStyle: v }); map?.setStyle(mapStyleUrl()); }}>{l}</button>
         {/each}
       </div>
+      <p class="muted small">
+        {#if tiles.ready}
+          Auld's own Edinburgh map is built ({(tiles.size / 1e6).toFixed(1)} MB, {new Date(tiles.updated).toLocaleDateString('en-GB')}) and served from this box.
+        {:else if tiles.building}
+          Building the Edinburgh map from OpenStreetMap… {tiles.progress ?? ''}
+        {:else if tiles.error}
+          Couldn't build the Edinburgh map ({tiles.error}). Auto falls back to OpenFreeMap.
+        {:else}
+          Auld's own map isn't built yet. Auto uses OpenFreeMap until it is.
+        {/if}
+        {#if !tiles.building}
+          <button class="linkish" onclick={rebuildTiles}>{tiles.ready ? 'Rebuild' : 'Build now'}</button>
+        {/if}
+      </p>
     </section>
 
     <section class="card">
@@ -196,6 +229,33 @@
         {#if status.demo}<p class="muted small">Buses are simulated. Request a free key at edinburghtraveltracker.com (API Keys) and set <code>TRACKER_API_KEY</code>.</p>{/if}
       {/if}
     </section>
+
+    <section class="card wide">
+      <h2>Diagnostics</h2>
+      {#if diag}
+        <div class="diag-top">
+          <span><strong>{diag.vehicles.count}</strong> vehicles · polled {ago(diag.vehicles.lastPoll)} (every {diag.vehicles.pollEveryS}s){diag.vehicles.demo ? ' · demo' : ''}</span>
+          {#if diag.vehicles.rateLimitedUntil}<span class="pill demo">Rate limited until {new Date(diag.vehicles.rateLimitedUntil).toLocaleTimeString('en-GB')}</span>{/if}
+          {#if diag.vehicles.error}<span class="bad small">{diag.vehicles.error}</span>{/if}
+        </div>
+        <table class="diag">
+          <thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Calls</th><th>Errors</th><th>Detail</th></tr></thead>
+          <tbody>
+            {#each diag.sources as src}
+              <tr>
+                <td>{src.name}</td>
+                <td><span class="dotc" class:ok={src.ok === true} class:err={src.ok === false}></span>{src.ok === true ? 'OK' : src.ok === false ? 'Failing' : '–'}</td>
+                <td>{ago(src.lastOk)}</td>
+                <td>{src.calls}</td>
+                <td>{src.errors}{#if src.lastError}<span class="muted small" title={src.lastError}> · {src.lastError.slice(0, 40)}</span>{/if}</td>
+                <td class="muted small">{src.detail ? Object.entries(src.detail).map(([k, v]) => `${k}: ${v}`).join(' · ') : ''}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        <p class="muted small">Up {Math.floor(diag.uptimeS / 3600)}h {Math.floor((diag.uptimeS % 3600) / 60)}m · {diag.memoryMb} MB · Node {diag.node} · {diag.clients} open {diag.clients === 1 ? 'page' : 'pages'} · replay {diag.storage.replayPositions.toLocaleString()} positions · {diag.storage.feedback} votes · {diag.storage.trips} nudges</p>
+      {:else}<div class="skeleton" style="height: 120px"></div>{/if}
+    </section>
   </div>
 </div>
 
@@ -216,4 +276,13 @@
   .status li { display: flex; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
   .status .pill:not(.live):not(.demo) { background: var(--bg-2); color: var(--ink-3); }
   code { background: var(--bg-2); padding: 1px 5px; border-radius: 5px; }
+  .diag-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .diag { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+  .diag th { text-align: left; font-weight: 600; color: var(--ink-3); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .diag td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .dotc { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); margin-right: 6px; }
+  .dotc.ok { background: var(--good); }
+  .dotc.err { background: var(--bad); }
+  .bad { color: var(--bad); }
+  .wide { overflow-x: auto; }
 </style>

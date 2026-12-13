@@ -96,7 +96,7 @@ export function findBunches(vehicles, maxM = 350) {
 
 async function poll() {
   try {
-    const vehicles = isDemo() ? demo.demoVehicles() : await tracker.fetchVehicles();
+    const vehicles = isDemo() ? demo.demoVehiclesLive() : await tracker.fetchVehicles();
     const now = Date.now();
     remember(vehicles, now);
     state.vehicles = vehicles;
@@ -193,7 +193,7 @@ export function pulse(hours = 24) {
 // ---------------------------------------------------------------- ghost buses
 
 export async function ghosts() {
-  if (isDemo()) return demo.demoGhosts();
+  if (isDemo()) return demo.demoGhostsLive();
   const services = getSettings().favouriteServices;
   if (!services.length) return [];
   const stops = new Map((await tracker.getStops()).map((s) => [s.code, s]));

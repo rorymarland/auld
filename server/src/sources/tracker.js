@@ -8,17 +8,42 @@ import { config } from '../config.js';
 import { fetchJson, cached, warnOnce, HttpError } from '../http.js';
 import { parseStamp, todayLocal } from '../time.js';
 import { haversine, bearing } from '../geo.js';
+import { record, note } from '../diag.js';
 
 const T = config.tracker;
 
-function api(path) {
-  return fetchJson(`${T.base}${path}`, {
-    headers: { 'Ocp-Apim-Subscription-Key': T.key },
-    timeoutMs: 20000,
-  });
+// Rate limiting: if the API says slow down, every call waits it out.
+let backoffUntil = 0;
+export class RateLimited extends Error {}
+
+async function api(path, label = 'tracker') {
+  if (Date.now() < backoffUntil) throw new RateLimited(`Rate limited; retrying after ${new Date(backoffUntil).toISOString()}`);
+  try {
+    const doc = await fetchJson(`${T.base}${path}`, {
+      headers: { 'Ocp-Apim-Subscription-Key': T.key },
+      timeoutMs: 20000,
+    });
+    record(label, true);
+    return doc;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 429) {
+      const wait = Math.min(600, Math.max(30, e.retryAfterS ?? 60));
+      backoffUntil = Date.now() + wait * 1000;
+      warnOnce('tracker-429', `Travel Tracker rate limit hit; pausing calls for ${Math.round(wait)} s.`);
+    }
+    if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
+      warnOnce('tracker-auth', 'Travel Tracker rejected the key (401/403). Check TRACKER_API_KEY.');
+    }
+    record(label, false, { error: e instanceof HttpError ? `HTTP ${e.status}` : e.message });
+    throw e;
+  }
 }
 
-export const isTram = (operator, service) => operator === 'EDTR' || /^(T\d+|TRAM)$/i.test(service || '');
+export const trackerState = () => ({ backoffUntil: backoffUntil > Date.now() ? backoffUntil : null });
+
+// Trams: by operator code, or a tram-style service name in case they come
+// through under another operator.
+export const isTram = (operator, service) => operator === 'EDTR' || /^(T\d+|TRAMS?)$/i.test(service || '');
 
 // ---------------------------------------------------------------- vehicles
 
@@ -31,11 +56,14 @@ export async function fetchVehicles() {
     const failedAt = badOperators.get(op);
     if (failedAt && Date.now() - failedAt < 3600e3) continue;
     try {
-      const list = await api(`/vehiclestatus/vehiclestatusextended?operator=${encodeURIComponent(op)}&onTripOnly=true&timeFormat=Local`);
-      if (Array.isArray(list)) all.push(...list);
+      const list = await api(`/vehiclestatus/vehiclestatusextended?operator=${encodeURIComponent(op)}&onTripOnly=true&timeFormat=Local`, 'tracker:vehicles');
+      const n = Array.isArray(list) ? list.length : 0;
+      if (n) all.push(...list);
+      note('tracker:vehicles', { [`operator ${op}`]: `${n} vehicles` });
     } catch (e) {
       if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 429) {
         badOperators.set(op, Date.now());
+        note('tracker:vehicles', { [`operator ${op}`]: `rejected (HTTP ${e.status}), retrying hourly` });
         warnOnce(`op-${op}`, `Tracker: operator ${op} rejected (${e.status}); skipping it for an hour.`);
       } else {
         throw e;
@@ -92,7 +120,7 @@ export async function getStops() {
     /* not cached yet */
   }
   try {
-    const doc = await api(`/stops/GetActiveStops?Date=${today}&FullDetails=true`);
+    const doc = await api(`/stops/GetActiveStops?Date=${today}&FullDetails=true`, 'tracker:stops');
     const stops = (doc?.stops || [])
       .filter((s) => s.atcocode && s.coordinate)
       .map((s) => ({
@@ -159,7 +187,7 @@ function normaliseStopEvents(stop, now = new Date()) {
 const eventsQuery = '&eventType=departure&ordering=RealDep&timeFormat=Local&doCountdown=true&lookahead=90&maxEvents=12';
 
 export const getDepartures = cached(20_000, async (code) => {
-  const doc = await api(`/stops/StopEvents?atcoCode=${encodeURIComponent(code)}${eventsQuery}`);
+  const doc = await api(`/stops/StopEvents?atcoCode=${encodeURIComponent(code)}${eventsQuery}`, 'tracker:departures');
   const stop = Array.isArray(doc) ? doc[0] : doc;
   return normaliseStopEvents(stop);
 });
@@ -171,6 +199,7 @@ export const getTimetable = cached(6 * 3600e3, async (key) => {
   const date = todayLocal();
   const doc = await api(
     `/timetables/GetServiceTimetable?publicservicename=${encodeURIComponent(service)}&operator=${encodeURIComponent(operator || 'LOTH')}&date=${date}`,
+    'tracker:timetables',
   );
   return (doc?.directions || []).flatMap((d) =>
     (d.trips || []).map((t) => ({
@@ -183,4 +212,4 @@ export const getTimetable = cached(6 * 3600e3, async (key) => {
   );
 });
 
-export const _test = { normaliseStopEvents };
+export const _test = { normaliseStopEvents, resetBackoff: () => (backoffUntil = 0), forget: () => lastPos.clear() };

@@ -1,0 +1,6 @@
+[
+  { "id": "LOTH-1101", "fleetno": "1101", "operator": "LOTH", "publicservicename": "23", "direction": "outbound", "coordinate": { "latitude": 55.94312, "longitude": -3.20471 }, "delay": 95, "journeyid": "J23-0812", "block": "B2304", "lastupdate": "2026-12-13T13:20:41" },
+  { "id": "LOTH-1102", "fleetno": "1102", "operator": "LOTH", "publicservicename": "11", "direction": "inbound", "coordinate": { "latitude": 55.9367, "longitude": -3.2074 }, "delay": -30, "journeyid": "J11-0815", "block": "B1107", "lastupdate": "2026-12-13T13:20:39" },
+  { "id": "LOTH-1103", "fleetno": "1103", "operator": "LOTH", "publicservicename": "26", "direction": "outbound", "coordinate": { "latitude": 0, "longitude": 0 }, "delay": 0, "journeyid": "J26-0800", "block": "B2601", "lastupdate": "2026-12-13T13:20:40" },
+  { "id": "LOTH-1101", "fleetno": "1101", "operator": "LOTH", "publicservicename": "23", "direction": "outbound", "coordinate": { "latitude": 55.94312, "longitude": -3.20471 }, "delay": 95, "journeyid": "J23-0812", "block": "B2304", "lastupdate": "2026-12-13T13:20:41" }
+]

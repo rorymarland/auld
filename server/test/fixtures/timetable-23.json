@@ -1,0 +1,8 @@
+{ "directions": [
+  { "direction": "outbound", "trips": [
+    { "starttime": "13:00", "endtime": "13:40", "operation": { "block": "B2304" }, "events": [
+      { "atcocode": "6200206470", "departure": "13:05" }, { "atcocode": "6200245250", "departure": "13:15" } ] },
+    { "starttime": "13:10", "endtime": "13:50", "operation": { "block": "B2399" }, "events": [
+      { "atcocode": "6200206470", "departure": "13:15" }, { "atcocode": "6200245250", "departure": "13:25" } ] }
+  ] }
+] }

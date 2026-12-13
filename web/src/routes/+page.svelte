@@ -5,6 +5,8 @@
   import { LiveMap, COLOUR_MODES } from '#lib/map/engine.js';
   import { onVehicles, live } from '#lib/live.svelte.js';
   import { settings, isDark, mapStyleUrl, toggleFavouriteService } from '#lib/settings.svelte.js';
+  import Atmosphere from '#lib/components/Atmosphere.svelte';
+  import { hogmanay, weatherMode } from '#lib/season.js';
   import { hm, nextGun, weatherWords, minutes, when } from '#lib/format.js';
   import { sunAltitude, skyPhase, phaseLabel } from '#lib/sky.js';
   import { soundscape } from '#lib/sound.js';
@@ -17,6 +19,8 @@
 
   let el;
   let map;
+  let mapGl = $state(null); // the MapLibre map, for overlays
+  let themeDark = $state(false);
   let picked = $state(null);
   let city = $state(null);
   let pulse = $state(null);
@@ -86,6 +90,7 @@
       }).catch(() => {}),
     );
     api.get('/stops').then((s) => map.setStops(s)).catch(() => {});
+    api.get('/routes').then((r) => r?.services && map.setRoutes(r)).catch(() => {});
     const loadGhosts = () => api.get('/ghosts').then((g) => { map.setGhosts(g); ghostCount = g.length; }).catch(() => {});
     const loadCity = () => api.get('/city').then((c) => (city = c)).catch(() => {});
     const loadPulse = () => api.get('/pulse?hours=24').then((p) => (pulse = p)).catch(() => {});
@@ -106,7 +111,12 @@
     const whisper = setInterval(() => (whisperIdx += 1), 12000);
     const gun = () => map.fireGun();
     window.addEventListener('auld:gun', gun);
-    const themeObserver = new MutationObserver(() => map.setTheme(isDark() ? 'dark' : 'light', mapStyleUrl()));
+    mapGl = map.map;
+    themeDark = isDark();
+    const themeObserver = new MutationObserver(() => {
+      themeDark = isDark();
+      map.setTheme(isDark() ? 'dark' : 'light', mapStyleUrl());
+    });
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => {
       off();
@@ -273,6 +283,17 @@
   const replayClock = $derived(replay ? hm((replay.from + replayTime) * 1000) : '');
   const weather = $derived(city?.weather);
   const flags = $derived(weather?.flags || {});
+  // ?weather=snow|rain|haar|clear and ?fireworks preview the flourishes
+  const weatherPreview = $derived(page.url.searchParams.get('weather'));
+  const atmo = $derived(weatherPreview ? (weatherPreview === 'clear' ? null : weatherPreview) : weatherMode(weather, flags));
+  const hog = $derived(hogmanay(now));
+  const fireworksOn = $derived(page.url.searchParams.has('fireworks') || hog.fireworks);
+  const countdownText = $derived.by(() => {
+    const c = hog.countdown;
+    if (c == null) return '';
+    const hh = Math.floor(c / 3600), mm = Math.floor((c % 3600) / 60), ss = c % 60;
+    return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+  });
   const legend = $derived(COLOUR_MODES[colourMode].legend);
   const dateText = $derived(now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/London' }));
   const clockText = $derived(now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }));
@@ -293,7 +314,10 @@
 
 <div class="wrap">
   <div class="map" bind:this={el}></div>
-  {#if flags.haar}<div class="fog" aria-hidden="true"></div>{/if}
+  <Atmosphere map={mapGl} mode={atmo} windKmh={weather?.current?.wind_speed_10m ?? 10} windFrom={weather?.current?.wind_direction_10m ?? 70} fireworks={fireworksOn} dark={themeDark} />
+  {#if fireworksOn && (hog.fireworks || page.url.searchParams.has('fireworks'))}
+    <div class="bliadhna" aria-live="polite"><span>Bliadhna Mhath Ùr</span><small>Happy New Year from Auld</small></div>
+  {/if}
   {#if flags.frost}<div class="frost-edge" aria-hidden="true"></div>{/if}
 
   {#if !following}
@@ -302,6 +326,7 @@
         <div class="clock"><span>{clockText}</span><small>{secText}</small></div>
         <div class="right">
           {#if live.demo}<span class="pill demo" title="Add TRACKER_API_KEY to your .env for real buses">Demo</span>{/if}
+          {#if countdownText}<span class="pill hogmanay" title="Midnight on Hogmanay">Bells in {countdownText}</span>{/if}
           <span class="pill sky-pill {sky.name}">{phaseLabel[sky.name]}</span>
         </div>
       </div>
@@ -476,7 +501,12 @@
   .wrap { position: fixed; inset: 0; }
   .map { position: absolute; inset: 0; z-index: 0; }
   .hud, .tools, .side, .scrubber, .whisper, .tools-toggle, .follow { z-index: 3; }
-  .fog, .frost-edge { z-index: 1; position: absolute; inset: 0; pointer-events: none; }
+  .frost-edge { z-index: 1; position: absolute; inset: 0; pointer-events: none; }
+  .pill.hogmanay { background: linear-gradient(120deg, #2b1a4a, #6d3fa6); color: #ffe7a3; font-variant-numeric: tabular-nums; }
+  .bliadhna { position: absolute; z-index: 4; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; pointer-events: none; animation: bliadhna 1.6s var(--ease) both; }
+  .bliadhna span { display: block; font-family: var(--display); font-size: clamp(2rem, 5vw, 3.6rem); font-weight: 700; color: #fff; text-shadow: 0 2px 18px rgba(80, 30, 140, 0.7), 0 0 2px rgba(0, 0, 0, 0.5); }
+  .bliadhna small { display: block; margin-top: 4px; color: #fff; opacity: 0.85; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6); letter-spacing: 0.04em; }
+  @keyframes bliadhna { from { opacity: 0; transform: translateX(-50%) scale(0.92); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
 
   .hud { position: absolute; top: 76px; left: 16px; width: 316px; padding: 14px 16px 12px; }
   .time-row { display: flex; justify-content: space-between; align-items: center; }
@@ -526,13 +556,6 @@
   .clamp { display: -webkit-box; -webkit-line-clamp: 5; line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
   .whisper { position: absolute; right: 16px; bottom: 64px; max-width: 320px; padding: 10px 14px; text-align: left; display: flex; flex-direction: column; gap: 2px; cursor: pointer; color: var(--ink); }
 
-  .fog { background:
-      radial-gradient(ellipse 60% 40% at 20% 30%, rgba(255,255,255,0.55), transparent 70%),
-      radial-gradient(ellipse 50% 35% at 75% 60%, rgba(255,255,255,0.45), transparent 70%),
-      radial-gradient(ellipse 70% 30% at 50% 85%, rgba(255,255,255,0.4), transparent 70%);
-    animation: drift 40s ease-in-out infinite alternate; mix-blend-mode: screen; }
-  :global([data-theme='dark']) .fog { opacity: 0.25; }
-  @keyframes drift { from { transform: translateX(-4%) scale(1.05); } to { transform: translateX(4%) scale(1.12); } }
   .frost-edge { box-shadow: inset 0 0 120px rgba(170, 210, 255, 0.55); }
 
   @media (max-width: 860px) {

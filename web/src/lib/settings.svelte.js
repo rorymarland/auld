@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { auldStyle } from './map/style.js';
 
 export const settings = $state({
   loaded: false,
@@ -17,8 +18,12 @@ export const settings = $state({
   kidsFriendly: false,
 });
 
+// Whether Auld's own Edinburgh tiles have been built on the server yet.
+export const tiles = $state({ ready: false, building: false });
+
 export async function loadSettings() {
-  const s = await api.get('/settings');
+  const [s, t] = await Promise.all([api.get('/settings'), api.get('/tiles').catch(() => null)]);
+  if (t) Object.assign(tiles, t);
   Object.assign(settings, s, { loaded: true });
   applyTheme();
 }
@@ -37,13 +42,20 @@ export function applyTheme() {
 
 export const isDark = () => document.documentElement.dataset.theme === 'dark';
 
-// OpenFreeMap styles. Liberty is the full-colour default (parks, water, 3D
-// buildings when tilted); Bright is bolder; Positron is the calm grey one.
-export const MAP_STYLES = { liberty: 'Colour', bright: 'Bright', positron: 'Muted' };
+// "Auld" is the app's own style on self-hosted Edinburgh tiles (no outside
+// map service). "Auto" uses it once the server has built the tiles and falls
+// back to OpenFreeMap Liberty until then. The others are OpenFreeMap styles:
+// Liberty is full colour, Bright is bolder, Positron is the calm grey one.
+export const MAP_STYLES = { auto: 'Auto', auld: 'Auld', liberty: 'Colour', bright: 'Bright', positron: 'Muted' };
+
+// Returns either a style URL or a style object (the self-hosted Auld style).
 export function mapStyleUrl() {
-  const key = isDark() ? 'dark' : MAP_STYLES[settings.mapStyle] ? settings.mapStyle : 'liberty';
+  const pick = MAP_STYLES[settings.mapStyle] ? settings.mapStyle : 'auto';
+  if ((pick === 'auld' || pick === 'auto') && tiles.ready) return auldStyle(isDark() ? 'dark' : 'light');
+  const key = isDark() ? 'dark' : pick === 'auld' || pick === 'auto' ? 'liberty' : pick;
   return `https://tiles.openfreemap.org/styles/${key}`;
 }
+export const styleKey = (s) => (typeof s === 'string' ? s : s?.name);
 
 export function isFavouriteStop(code) {
   return settings.favouriteStops.some((s) => s.code === code);

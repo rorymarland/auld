@@ -8,7 +8,8 @@
 
 import maplibregl from './maplibre.js';
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { ScatterplotLayer, TextLayer, IconLayer, LineLayer } from '@deck.gl/layers';
+import { ScatterplotLayer, TextLayer, IconLayer, LineLayer, PathLayer } from '@deck.gl/layers';
+import { RouteIndex } from './snap.js';
 import { TripsLayer } from '@deck.gl/geo-layers';
 import { serviceColour } from './colours.js';
 
@@ -107,6 +108,8 @@ export class LiveMap {
     this.gunAt = 0;
     this.interval = 20;
     this.radar = null; // { host, frames, index, on }
+    this.routes = null; // RouteIndex, once route shapes arrive
+    this.routeLines = {};
 
     this.map = new maplibregl.Map({
       container,
@@ -156,7 +159,8 @@ export class LiveMap {
 
   setTheme(theme, styleUrl) {
     this.theme = theme;
-    if (styleUrl && styleUrl !== this.styleUrl) {
+    const key = (s) => (typeof s === 'string' ? s : s?.name);
+    if (styleUrl && key(styleUrl) !== key(this.styleUrl)) {
       this.styleUrl = styleUrl;
       this.map.setStyle(styleUrl);
     }
@@ -229,25 +233,46 @@ export class LiveMap {
         e.trail = [[v.lon, v.lat]];
         e.times = [t];
         e.dur = 0.001;
+        e.track = null;
         continue;
       }
       e.from = cur;
       e.to = [v.lon, v.lat];
       e.t0 = t;
       e.dur = glide;
+      // the old target (slightly in the future) becomes "here, now"
+      e.trail.pop();
+      e.times.pop();
+      e.trail.push(cur);
+      e.times.push(t);
+      // follow the road if we know this service's route
+      const key = this.routes?.keyFor(v.service, v.mode);
+      const plan = key ? this.routes.plan(key, cur, e.to) : null;
+      if (plan) {
+        e.track = plan;
+        e.to = this.routes.pointAt(plan.li, plan.m1);
+        const span = plan.m1 - plan.m0 || 1e-9;
+        for (const { m, p } of this.routes.between(plan.li, plan.m0, plan.m1)) {
+          e.trail.push(p);
+          e.times.push(t + glide * ((m - plan.m0) / span));
+        }
+      } else e.track = null;
       e.trail.push(e.to);
       e.times.push(t + glide);
       while (e.times.length > 2 && e.times[1] < t - TRAIL_S) {
         e.trail.shift();
         e.times.shift();
       }
-      e.trail[e.trail.length - 2] = cur;
-      e.times[e.times.length - 2] = t;
     }
     for (const [id, e] of this.entries) {
       if (!seen.has(id) && ++e.missed > 2) this.entries.delete(id);
     }
     this.trailVersion++;
+  }
+
+  setRoutes(payload) {
+    this.routes = new RouteIndex(payload);
+    this.routeLines = payload?.services || {};
   }
 
   setGhosts(g) { this.ghosts = g || []; }
@@ -369,7 +394,22 @@ export class LiveMap {
 
   position(e, t) {
     const f = Math.min(1, Math.max(0, (t - e.t0) / e.dur));
+    if (e.track && this.routes) {
+      const { li, m0, m1 } = e.track;
+      return this.routes.pointAt(li, m0 + (m1 - m0) * f);
+    }
     return [e.from[0] + (e.to[0] - e.from[0]) * f, e.from[1] + (e.to[1] - e.from[1]) * f];
+  }
+
+  // Which way the vehicle is pointing: along the road when we're following
+  // one, otherwise the heading from its last two fixes.
+  headingOf(e, t) {
+    if (e.track && this.routes && Math.abs(e.track.m1 - e.track.m0) > 1) {
+      const f = Math.min(1, Math.max(0, (t - e.t0) / e.dur));
+      const { li, m0, m1 } = e.track;
+      e.h = this.routes.headingAt(li, m0 + (m1 - m0) * f, m1 >= m0);
+    } else if (e.v.heading != null) e.h = e.v.heading;
+    return e.h ?? null;
   }
 
   frame = () => {
@@ -393,7 +433,7 @@ export class LiveMap {
         return;
       }
       const pos = this.position(e, nowS());
-      const target = e.v.heading ?? this.followBearing;
+      const target = this.headingOf(e, nowS()) ?? this.followBearing;
       this.followBearing += shortestTurn(this.followBearing, target) * 0.02;
       const settle = Math.min(1, (nowS() - this.followStart) / 2.5);
       const c = this.map.getCenter();
@@ -418,11 +458,42 @@ export class LiveMap {
     const vis = this.filter ? list.filter((e) => e.v.service === this.filter) : list;
     for (const e of vis) {
       e.pos = this.position(e, t);
+      this.headingOf(e, t);
       e.alpha = Math.min(1, (t - e.born) / 1.2);
     }
     const colour = (e, a = 255) => [...this.colourOf(e.v), Math.round(a * (e.alpha ?? 1))];
     const pulse = (Math.sin(t * 2.4) + 1) / 2;
     const layers = [];
+
+    // spotlighting a service draws its whole route underneath
+    if (this.filter && this.routes) {
+      const key = this.routes.keyFor(this.filter, this.filter.startsWith('T') ? 'tram' : 'bus') || this.routes.keyFor(this.filter, 'bus');
+      const lines = key ? this.routeLines[key] : null;
+      if (lines?.length) {
+        const c = vis[0] ? this.colourOf(vis[0].v) : serviceColour(this.filter);
+        layers.push(
+          new PathLayer({
+            id: 'route-casing',
+            data: lines,
+            getPath: (l) => l,
+            getColor: dark ? [20, 22, 26, 200] : [255, 255, 255, 230],
+            widthMinPixels: 8,
+            capRounded: true,
+            jointRounded: true,
+          }),
+          new PathLayer({
+            id: 'route-line',
+            data: lines,
+            getPath: (l) => l,
+            getColor: [...c, 170],
+            widthMinPixels: 4,
+            capRounded: true,
+            jointRounded: true,
+            updateTriggers: { getColor: this.filter },
+          }),
+        );
+      }
+    }
 
     // walking-time rings around home
     if (this.layers.rings && this.home && zoom >= 12.5) {
@@ -682,9 +753,9 @@ export class LiveMap {
         id: 'vehicles',
         data: vis,
         getPosition: (e) => e.pos,
-        getIcon: (e) => markerIcon(this.colourOf(e.v), e.v.heading != null, dark),
+        getIcon: (e) => markerIcon(this.colourOf(e.v), e.h != null, dark),
         // headings are compass bearings; markers face the screen, so allow for map rotation
-        getAngle: (e) => (e.v.heading == null ? 0 : -(e.v.heading - bearing)),
+        getAngle: (e) => (e.h == null ? 0 : -(e.h - bearing)),
         getSize: markerSize,
         sizeUnits: 'pixels',
         billboard: true,

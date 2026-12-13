@@ -1,0 +1,5 @@
+{ "stops": [
+  { "atcocode": "6200206470", "NaPTAN": "36232573", "name": "Princes Street (Scott Mon.)", "coordinate": { "latitude": 55.95211, "longitude": -3.19352 } },
+  { "atcocode": "6200245250", "NaPTAN": "36237836", "name": "Tollcross", "coordinate": { "latitude": 55.94308, "longitude": -3.20401 } },
+  { "atcocode": "6200999999", "name": "No position", "coordinate": null }
+] }

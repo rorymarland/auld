@@ -9,6 +9,12 @@ import { join, resolve, relative } from 'node:path';
 import { config, sourcesSummary } from './config.js';
 import { getSettings, saveSettings, listTrips, saveTrip, deleteTrip } from './db.js';
 import { subscribe, clientCount } from './hub.js';
+import { diagnostics } from './diag.js';
+import { db } from './db.js';
+import { trackerState } from './sources/tracker.js';
+import { startRoutes, routesPayload, refreshRoutes } from './sources/routes.js';
+import { compress } from 'hono/compress';
+import { startTiles, serveTiles, tilesState, buildTiles } from './sources/tiles.js';
 import { startTransit, vehicleState, getStops, getDepartures, nearbyStops, replay, pulse, ghosts, isDemo, recentTrails } from './transit.js';
 import { startEvents, allEvents, filterEvents, categoryCounts, eventsMeta } from './events.js';
 import { scoreEvents, recordFeedback, embeddingSimilarities, SYNONYMS } from './foryou.js';
@@ -20,6 +26,9 @@ import { getWeather, getAir, getRivers, getHeritage, heritageKey, getRadar } fro
 const app = new Hono();
 
 app.get('/api/health', (c) => c.json({ ok: true, time: new Date().toISOString() }));
+
+// big, cacheable JSON gets gzipped (never the live stream)
+for (const p of ['/api/routes', '/api/stops', '/api/replay', '/api/events', '/api/foryou', '/api/recent']) app.use(p, compress());
 
 if (config.appPassword) {
   app.use('*', basicAuth({ username: 'auld', password: config.appPassword, realm: 'Auld' }));
@@ -35,6 +44,21 @@ app.onError((err, c) => {
 app.get('/api/status', (c) =>
   c.json({ sources: sourcesSummary(), demo: isDemo(), channels: channels(), events: eventsMeta(), clients: clientCount(), vehicles: vehicleState().vehicles.length }),
 );
+
+app.get('/api/diagnostics', (c) => {
+  const v = vehicleState();
+  const count = (sql) => db.prepare(sql).get()?.n ?? 0;
+  return c.json({
+    ...diagnostics(),
+    sources: diagnostics().sources,
+    mode: sourcesSummary(),
+    vehicles: { count: v.vehicles.length, lastPoll: v.updated || null, pollEveryS: v.interval, error: v.error, demo: v.demo, rateLimitedUntil: trackerState().backoffUntil },
+    storage: { replayPositions: count('SELECT COUNT(*) AS n FROM positions'), pulseBuckets: count('SELECT COUNT(*) AS n FROM pulse'), feedback: count('SELECT COUNT(*) AS n FROM feedback'), trips: count('SELECT COUNT(*) AS n FROM trips') },
+    clients: clientCount(),
+    node: process.version,
+    memoryMb: Math.round(process.memoryUsage().rss / 1e6),
+  });
+});
 
 app.get('/api/settings', (c) => c.json(getSettings()));
 app.put('/api/settings', async (c) => c.json(saveSettings(await c.req.json())));
@@ -80,6 +104,17 @@ app.get('/api/stops/:code/departures', async (c) => {
   return c.json(annotateBoard({ ...board, lat: stop?.lat, lon: stop?.lon }, stop, getSettings()));
 });
 app.get('/api/recent', (c) => c.json(recentTrails()));
+app.get('/api/routes', (c) => c.json(routesPayload()));
+app.get('/api/tiles', (c) => c.json(tilesState()));
+app.post('/api/tiles/rebuild', (c) => {
+  buildTiles();
+  return c.json({ ok: true, building: true });
+});
+app.on(['GET', 'HEAD'], '/tiles/edinburgh.pmtiles', (c) => serveTiles(c));
+app.post('/api/routes/refresh', async (c) => {
+  await refreshRoutes({ force: true });
+  return c.json({ ok: true, services: Object.keys(routesPayload().services).length });
+});
 app.get('/api/ghosts', async (c) => c.json(await ghosts()));
 app.get('/api/replay', (c) => c.json(replay(+c.req.query('hours') || 3)));
 app.get('/api/pulse', (c) => c.json(pulse(+c.req.query('hours') || 24)));
@@ -177,6 +212,8 @@ if (existsSync(webRoot)) {
 
 // ---------------------------------------------------------------- go
 
+startRoutes();
+startTiles();
 startTransit();
 startEvents();
 startScheduler();

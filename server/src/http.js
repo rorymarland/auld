@@ -1,10 +1,11 @@
 import { config } from './config.js';
 
 export class HttpError extends Error {
-  constructor(status, url, body) {
+  constructor(status, url, body, retryAfterS = null) {
     super(`HTTP ${status} from ${redact(url)}`);
     this.status = status;
     this.body = body;
+    this.retryAfterS = retryAfterS;
   }
 }
 
@@ -21,7 +22,11 @@ export async function fetchJson(url, { headers = {}, timeoutMs = 15000, method =
     signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();
-  if (!res.ok) throw new HttpError(res.status, url, text.slice(0, 300));
+  if (!res.ok) {
+    const ra = res.headers.get('retry-after');
+    const retryAfterS = ra ? (/^\d+$/.test(ra) ? +ra : Math.max(0, (Date.parse(ra) - Date.now()) / 1000)) : null;
+    throw new HttpError(res.status, url, text.slice(0, 300), retryAfterS);
+  }
   try {
     return JSON.parse(text);
   } catch {

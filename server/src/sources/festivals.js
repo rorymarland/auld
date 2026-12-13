@@ -6,6 +6,7 @@
 import { createHmac } from 'node:crypto';
 import { config } from '../config.js';
 import { fetchJson, warnOnce } from '../http.js';
+import { record } from '../diag.js';
 
 const F = config.festivals;
 const BASE = 'https://api.edinburghfestivalcity.com';
@@ -36,12 +37,14 @@ export async function refreshFestivals() {
         events.push(...batch.map(normalise).filter(Boolean));
         if (batch.length < 100) break;
       } catch (e) {
+        record('events (Festivals)', false, { error: `${festival}: ${e.message}` });
         warnOnce(`fest-${festival}`, `Festivals API (${festival}) failed: ${e.message}`);
         break;
       }
     }
   }
   cache = { at: Date.now(), events };
+  record('events (Festivals)', true, { detail: { events: events.length } });
   return cache;
 }
 

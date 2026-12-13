@@ -8,11 +8,19 @@
   import { live, connectLive } from '#lib/live.svelte.js';
   import GunWatch from '#lib/components/GunWatch.svelte';
   import Palette from '#lib/components/Palette.svelte';
+  import Bunting from '#lib/components/Bunting.svelte';
+  import { isFestival } from '#lib/season.js';
 
   let { children } = $props();
   let failed = $state(false);
   let paletteOpen = $state(false);
   const kiosk = $derived(page.url.pathname.startsWith('/board'));
+  // August is festival month: bunting and a brighter accent. ?season=festival previews it.
+  const festival = $derived(page.url.searchParams.get('season') === 'festival' || (page.url.searchParams.get('season') !== 'off' && isFestival()));
+  $effect(() => {
+    if (festival) document.documentElement.dataset.season = 'festival';
+    else delete document.documentElement.dataset.season;
+  });
 
   const tabs = [
     { href: '/', label: 'Live', icon: 'M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z' },
@@ -34,6 +42,8 @@
 
   const isActive = (href) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
 </script>
+
+{#if festival && !kiosk}<Bunting />{/if}
 
 {#if !kiosk}
 <nav class="nav glass" aria-label="Main">

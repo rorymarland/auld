@@ -47,6 +47,19 @@ export const config = {
 
   waqiToken: env.WAQI_TOKEN || '',
 
+  // Route shapes from OpenStreetMap (Overpass), for road-following motion.
+  routesEnabled: bool(env.ROUTES_ENABLED, true),
+  overpassUrl: env.OVERPASS_URL || '',
+
+  // Self-hosted map tiles (Protomaps extract of Edinburgh and the Lothians).
+  tiles: {
+    enabled: bool(env.LOCAL_TILES, true),
+    bbox: env.TILES_BBOX || '-3.62,55.80,-2.78,56.06',
+    maxzoom: num(env.TILES_MAXZOOM, 15),
+    source: env.TILES_SOURCE || '', // a .pmtiles URL or path; default: newest Protomaps daily build
+    pmtilesBin: env.PMTILES_BIN || 'pmtiles',
+  },
+
   notify: {
     ntfyUrl: (env.NTFY_URL || 'https://ntfy.sh').replace(/\/$/, ''),
     ntfyTopic: env.NTFY_TOPIC || '',

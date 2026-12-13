@@ -2,7 +2,8 @@
 // live map, departures and leave-time planning all work before you have a
 // Travel Tracker key. Clearly labelled as demo data in the UI.
 
-import { alongPath, pathLength } from '../geo.js';
+import { alongPath, pathLength, bearing } from '../geo.js';
+import { routesState } from './routes.js';
 
 const C = (name, mode, services, stops, count, kmh) => ({ name, mode, services, stops, count, kmh });
 const S = (name, lat, lon) => ({ name, lat, lon });
@@ -180,4 +181,108 @@ export function demoDepartures(code, now = Date.now()) {
     fetchedAt: new Date(now).toISOString(),
     demo: true,
   };
+}
+
+
+// ---------------------------------------------------------------- demo on real roads
+//
+// Once route shapes have been downloaded from OpenStreetMap, the demo buses
+// and trams drive the real routes instead of the straight-line corridors.
+
+let sim = { src: null, vehicles: [], ghosts: new Set() };
+const KLON = 111320 * Math.cos((55.95 * Math.PI) / 180);
+const segLen = (a, b) => Math.hypot((a[0] - b[0]) * KLON, (a[1] - b[1]) * 111320);
+
+function prepared(line) {
+  const cum = [0];
+  for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + segLen(line[i - 1], line[i]));
+  return { line, cum, L: cum.at(-1) };
+}
+
+function pointAt(p, m) {
+  const { line, cum } = p;
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= m) lo = mid;
+    else hi = mid;
+  }
+  const f = cum[hi] === cum[lo] ? 0 : (m - cum[lo]) / (cum[hi] - cum[lo]);
+  const a = line[lo], b = line[hi];
+  return { lon: a[0] + (b[0] - a[0]) * f, lat: a[1] + (b[1] - a[1]) * f, heading: bearing({ lat: a[1], lon: a[0] }, { lat: b[1], lon: b[0] }) };
+}
+
+function buildSim() {
+  const { routes } = routesState();
+  if (!routes.length) return null;
+  if (sim.src === routes) return sim;
+  const best = new Map();
+  for (const r of routes) {
+    const key = r.mode === 'tram' ? 'TRAM' : r.service;
+    for (const l of r.lines) {
+      const p = prepared(l);
+      if (p.L > 2500 && (!best.has(key) || best.get(key).p.L < p.L)) best.set(key, { p, mode: r.mode, service: r.service });
+    }
+  }
+  const entries = [...best.entries()].sort((a, b) => (a[0] === 'TRAM' ? -1 : b[0] === 'TRAM' ? 1 : b[1].p.L - a[1].p.L)).slice(0, 32);
+  const vehicles = [];
+  entries.forEach(([key, { p, mode, service }], si) => {
+    const n = mode === 'tram' ? 7 : Math.max(2, Math.min(5, Math.round(p.L / 3500)));
+    for (let k = 0; k < n; k++) {
+      const bunchedTwin = si === 1 && k === 1;
+      vehicles.push({
+        id: `demo-r-${key}-${k}`,
+        fleet: String(200 + si * 10 + k),
+        service: mode === 'tram' ? 'T50' : service,
+        mode,
+        p,
+        offset: bunchedTwin ? (0.3 / n) + 0.006 : (k + 0.3 + ((si * 7) % 5) / 10) / n,
+        speed: ((mode === 'tram' ? 24 : bunchedTwin ? 17 : 15 + ((k * 37 + si * 11) % 13)) * 1000) / 3600,
+        block: `R${si}-${k}`,
+      });
+      if (bunchedTwin) vehicles.at(-1).speed = vehicles.at(-2).speed;
+    }
+  });
+  const ghosts = new Set(vehicles.length >= 20 ? [vehicles[9].id, vehicles[17].id] : []);
+  sim = { src: routes, vehicles, ghosts };
+  return sim;
+}
+
+function simPosition(v, t) {
+  const cycles = (v.speed * (t - START)) / 1000 / v.p.L + v.offset * 2;
+  const ph = ((cycles % 2) + 2) % 2;
+  const outbound = ph < 1;
+  const pos = pointAt(v.p, (outbound ? ph : 2 - ph) * v.p.L);
+  return { ...pos, heading: outbound ? pos.heading : (pos.heading + 180) % 360, outbound };
+}
+
+function routeVehicles(s, t) {
+  return s.vehicles
+    .filter((v) => !s.ghosts.has(v.id))
+    .map((v) => {
+      const p = simPosition(v, t);
+      return {
+        id: v.id, fleet: v.fleet, lat: p.lat, lon: p.lon, heading: p.heading, service: v.service,
+        operator: v.mode === 'tram' ? 'EDTR' : 'LOTH', mode: v.mode, direction: p.outbound ? 'outbound' : 'inbound',
+        delayS: ((+v.fleet * 13) % 240) - 60, journeyId: `${v.block}-${p.outbound ? 'o' : 'i'}`, block: v.block, updated: t, demo: true,
+      };
+    });
+}
+
+const corridorVehicles = demoVehicles;
+const corridorGhosts = demoGhosts;
+export { corridorVehicles };
+
+export function demoVehiclesLive(t = Date.now()) {
+  const s = buildSim();
+  return s ? routeVehicles(s, t) : corridorVehicles(t);
+}
+
+export function demoGhostsLive(t = Date.now()) {
+  const s = buildSim();
+  if (!s) return corridorGhosts(t);
+  return s.vehicles.filter((v) => s.ghosts.has(v.id)).map((v) => {
+    const p = simPosition(v, t);
+    return { service: v.service, mode: v.mode, lat: p.lat, lon: p.lon, heading: p.heading, block: v.block, reason: 'Scheduled, but not reporting' };
+  });
 }

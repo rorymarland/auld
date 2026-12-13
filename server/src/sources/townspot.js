@@ -5,6 +5,7 @@
 
 import { config } from '../config.js';
 import { fetchJson, warnOnce } from '../http.js';
+import { record } from '../diag.js';
 
 const T = config.townspot;
 const INTERNAL = /^(daily|user-submitted|weekly|monthly|one-off|recurring)$/i;
@@ -22,7 +23,9 @@ export async function refreshTownspot() {
       events,
       neighbourhoods: (doc.region?.towns || []).map((t) => ({ name: t.name, slug: t.slug })),
     };
+    record('events (TownSpot)', true, { detail: { events: events.length } });
   } catch (e) {
+    record('events (TownSpot)', false, { error: e.message });
     warnOnce('townspot', `TownSpot refresh failed: ${e.message}`);
   }
   return cache;

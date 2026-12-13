@@ -7,14 +7,16 @@ Light by default (dark is available), installable on your phone's home screen, a
 ## What it does
 
 **Live**
-- Every Lothian bus and Edinburgh tram on the map, moving smoothly. Positions arrive every ~20 s, and each vehicle glides along to its next fix with a fading trail, so the city never stutters.
+- Every Lothian bus and Edinburgh tram on the map, moving smoothly. Positions arrive every ~20 s, and each vehicle glides along **the real road** to its next fix (route shapes from OpenStreetMap), round corners and roundabouts rather than across rooftops, with a fading trail.
 - Tap a vehicle for its service, fleet number and punctuality. Tap a stop for its live departure board.
 - **Spotlight** a single service. **Favourite services** glow on the map.
 - **Ghost buses:** faint pulsing outlines where your favourite services *should* be by the timetable but no vehicle is reporting.
 - **Replay:** scrub back through the last 1 to 24 hours as a time-lapse with fading trails. Rush hour looks like a heartbeat.
 - **Heritage whispers:** zoom into the Old or New Town and Category A listed buildings light up, with the listing a tap away (Historic Environment Scotland).
 - **One O'Clock Gun:** smoke rings over the Castle at 13:00 on firing days (not Sundays, Christmas Day or Good Friday). Add `?gun` to the URL to preview it.
-- **Haar and frost:** sea fog drifts over the map when visibility drops, and an icy edge appears when it's freezing.
+- **Haar, snow and rain:** when the haar comes in, fog banks roll in off the Forth and drift inland, anchored to the map so they pan and zoom with it. Snow and rain fall with the real wind direction. An icy edge appears when it's freezing. Preview with `?weather=haar`, `?weather=snow` or `?weather=rain`.
+- **Hogmanay:** a countdown to the bells from 18:00 on 31 December, then fireworks over the Castle at midnight. Preview with `?fireworks`.
+- **Festival month:** every August Auld puts up bunting and swaps heather for festival pink. Preview with `?season=festival`.
 
 **Look and feel**
 - **Sky light:** the map follows the real sun over Edinburgh. Golden hour washes it amber, twilight turns it violet, and after dark the streets dim while every vehicle glows in its own colour with luminous trails. Preview any of them with `?sky=night`, `?sky=golden` and so on.
@@ -25,6 +27,7 @@ Light by default (dark is available), installable on your phone's home screen, a
 - **Today on the map:** tonight's events as pins, plus a slow ticker along the bottom.
 - **Bunching:** same-route buses running nose to tail get a throbbing red link, with a live count on the City page.
 - **Instant trails:** trails appear the moment you open the page, from the server's last few minutes.
+- **Auld's own map:** on first start Auld cuts Edinburgh and the Lothians (about 30 MB) out of the latest [Protomaps](https://protomaps.com) OpenStreetMap build and serves it itself, drawn in its own palette (warm paper, Edinburgh greens, heather labels) with 3D buildings up close. No outside map service once it's built; until then, and if you'd rather, OpenFreeMap styles are a tap away in Settings.
 
 **Experimental**
 - **♪ Listen:** the live network as generative music. Each bus that moves plays a soft note: pitch from how far north it is, stereo position from east to west, brightness from speed. Trams ring a bell, bunched buses play an uneasy pair, and a slow, tape-wobbly drone sits underneath (with rain noise when it's raining).
@@ -71,7 +74,9 @@ The old Transport for Edinburgh API has closed. Live data now comes from the Cit
 1. Go to [edinburghtraveltracker.com](https://www.edinburghtraveltracker.com), click **API Keys** in the footer, read the API guide and terms, and request a key.
 2. Put the key in `.env` as `TRACKER_API_KEY` and restart: `docker compose up -d`.
 
-The demo pill disappears and real vehicles take over. `TRACKER_OPERATORS` defaults to `LOTH,EDTR`. `LOTH` is Lothian Buses; `EDTR` is a best guess for the trams, and Auld quietly skips any operator code the API rejects (check the container logs).
+The demo pill disappears and real vehicles take over. `TRACKER_OPERATORS` defaults to `LOTH,EDTR`. `LOTH` is Lothian Buses; `EDTR` is a best guess for the trams. Auld skips any operator code the API rejects and retries it hourly, backs off politely if it's rate limited (honouring `Retry-After`), and never puts the key in a URL.
+
+**Settings → Diagnostics** shows every data source at a glance: when it last worked, the last error, whether the tracker is rate limited, and which operator codes were accepted. That's the first place to look when you add the key. The server tests run against recorded API responses (`server/test/fixtures`), so a format change is quick to spot.
 
 ## Privacy: what lives where
 
@@ -97,6 +102,8 @@ Everything is in [`.env.example`](.env.example) with comments. The highlights:
 | `FESTIVALS_API_KEY`, `FESTIVALS_API_SECRET` | Edinburgh Festivals Listings API (free account). Fringe data needs separate approval: `FESTIVALS_INCLUDE_FRINGE` |
 | `LLM_BASE_URL` | Optional OpenAI-compatible embeddings endpoint, e.g. `http://ollama:11434/v1` |
 | `WAQI_TOKEN` | Optional air-quality station markers |
+| `ROUTES_ENABLED` | Fetch route shapes from OpenStreetMap so vehicles follow the roads (default on, refreshed weekly) |
+| `LOCAL_TILES` | Build and serve Auld's own Edinburgh map (default on). `TILES_BBOX` and `TILES_MAXZOOM` set the area and detail |
 
 ## Development
 
@@ -124,15 +131,14 @@ cd server && npm test
 - **Heritage:** Historic Environment Scotland (OGL). Contains HES and Ordnance Survey data © Crown copyright and database right.
 - **Weather and air:** [Open-Meteo](https://open-meteo.com) (CC BY 4.0), with air quality from CAMS. The DAQI score is indicative, not official.
 - **Rain radar:** weather data by [RainViewer](https://www.rainviewer.com) (free for personal use).
-- **Map:** [OpenFreeMap](https://openfreemap.org), © OpenStreetMap contributors.
+- **Map:** [Protomaps](https://protomaps.com) basemap, built from © OpenStreetMap contributors (ODbL), with Noto Sans fonts (SIL OFL) and icons derived from tangrams/icons (MIT). OpenFreeMap styles as an alternative.
+- **Route shapes:** © OpenStreetMap contributors (ODbL), via the Overpass API.
 
 Auld is an independent personal project and is not affiliated with or endorsed by any of the above.
 
 ## Ideas for later
 
-- Snap gliding vehicles to the road network using route shapes
 - Gritting routes in frost mode (Spatial Hub WFS)
-- Self-hosted Protomaps tiles for a fully offline map
 - Air quality ribbons along bus routes
 
 ## Licence

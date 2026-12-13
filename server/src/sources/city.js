@@ -3,16 +3,17 @@
 
 import { config } from '../config.js';
 import { fetchJson, cached, warnOnce } from '../http.js';
+import { tracked } from '../diag.js';
 
 // ---------------------------------------------------------------- weather
 
-export const getWeather = cached(10 * 60e3, async (key) => {
+export const getWeather = cached(10 * 60e3, tracked('weather (Open-Meteo)', async (key) => {
   const [lat, lon] = key.split(',');
   const u = new URL('https://api.open-meteo.com/v1/forecast');
   u.search = new URLSearchParams({
     latitude: lat,
     longitude: lon,
-    current: 'temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,visibility,is_day,cloud_cover',
+    current: 'temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,is_day,cloud_cover',
     hourly: 'temperature_2m,apparent_temperature,precipitation_probability,precipitation,visibility,weather_code',
     daily: 'sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_sum',
     timezone: config.timezone,
@@ -41,7 +42,7 @@ export const getWeather = cached(10 * 60e3, async (key) => {
       firstRain: firstRain || null,
     },
   };
-});
+}));
 
 // ---------------------------------------------------------------- air quality
 
@@ -63,7 +64,7 @@ export function daqiIndex(pollutant, value) {
 
 export const daqiBand = (i) => (i == null ? null : i <= 3 ? 'Low' : i <= 6 ? 'Moderate' : i <= 9 ? 'High' : 'Very high');
 
-export const getAir = cached(20 * 60e3, async (key) => {
+export const getAir = cached(20 * 60e3, tracked('air quality', async (key) => {
   const [lat, lon] = key.split(',');
   const u = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
   u.search = new URLSearchParams({
@@ -88,7 +89,7 @@ export const getAir = cached(20 * 60e3, async (key) => {
     }
   }
   return { modelled: true, index: worst?.index ?? null, band: daqiBand(worst?.index), main: worst?.pollutant ?? null, parts, stations };
-});
+}));
 
 // ---------------------------------------------------------------- rivers and rain (SEPA)
 
@@ -109,7 +110,7 @@ async function series(path, period) {
   return (d?.[0]?.data || []).filter((r) => r[1] !== null).map(([t, v]) => [t, +v]);
 }
 
-export const getRivers = cached(15 * 60e3, async () => {
+export const getRivers = cached(15 * 60e3, tracked('rivers and rain (SEPA)', async () => {
   const month = new Date().getUTCMonth();
   const gauges = await Promise.all(
     GAUGES.map(async (g) => {
@@ -150,26 +151,26 @@ export const getRivers = cached(15 * 60e3, async () => {
     }),
   );
   return { gauges, rain, updated: Date.now() };
-});
+}));
 
 // ---------------------------------------------------------------- rain radar (RainViewer)
 
 // Free for personal use, credited in the UI. Past two hours in 10-minute
 // frames; tiles stop at zoom 7, so the map stretches them (soft, which suits rain).
-export const getRadar = cached(5 * 60e3, async () => {
+export const getRadar = cached(5 * 60e3, tracked('rain radar (RainViewer)', async () => {
   const d = await fetchJson('https://api.rainviewer.com/public/weather-maps.json');
   return {
     host: d.host,
     frames: (d.radar?.past || []).map((f) => ({ time: f.time * 1000, path: f.path })),
     maxZoom: 7,
   };
-});
+}));
 
 // ---------------------------------------------------------------- heritage (Historic Environment Scotland)
 
 const HES = 'https://inspire.hes.scot/arcgis/rest/services/HES/Listed_Buildings/MapServer/0/query';
 
-export const getHeritage = cached(6 * 3600e3, async (bboxKey) => {
+export const getHeritage = cached(6 * 3600e3, tracked('heritage (HES)', async (bboxKey) => {
   const [w, s, e, n] = bboxKey.split(',').map(Number);
   const u = new URL(HES);
   u.search = new URLSearchParams({
@@ -192,7 +193,7 @@ export const getHeritage = cached(6 * 3600e3, async (bboxKey) => {
     lon: f.geometry.coordinates[0],
     lat: f.geometry.coordinates[1],
   }));
-});
+}));
 
 // Snap a viewport to a ~1 km grid so nearby pans share a cache entry.
 export function heritageKey(bbox) {

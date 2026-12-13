@@ -126,3 +126,24 @@ label { display: block; font-size: 0.85rem; color: var(--ink-2); margin-bottom: 
 [data-theme='dark'] .maplibregl-ctrl-group { background: var(--card); }
 [data-theme='dark'] .maplibregl-ctrl-group button span { filter: invert(1); }
 .maplibregl-ctrl-attrib { font-size: 10px; }
+
+.linkish {
+  background: none;
+  border: 0;
+  padding: 0 0.2em;
+  font: inherit;
+  color: var(--accent, #7b5ea7);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* Festival month: a hotter accent, like the posters on every lamp post. */
+:root[data-season='festival'] {
+  --accent: #c2187a;
+  --accent-soft: #fbe4f1;
+}
+:root[data-season='festival'][data-theme='dark'] {
+  --accent: #ff5cb0;
+  --accent-soft: #3a1a2c;
+}
