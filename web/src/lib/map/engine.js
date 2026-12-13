@@ -78,6 +78,18 @@ function markerIcon(rgb, pointed, dark) {
 
 const shortestTurn = (from, to) => ((to - from + 540) % 360) - 180;
 
+// Terrain from the open Terrain Tiles (Mapzen/AWS), fetched once and cached
+// by the Auld server. Two sources: MapLibre wants a separate one for shading.
+const DEM = () => ({
+  type: 'raster-dem',
+  tiles: [`${location.origin}/tiles/terrain/{z}/{x}/{y}.png`],
+  encoding: 'terrarium',
+  tileSize: 256,
+  maxzoom: 14,
+  attribution: 'Terrain: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank">Terrain Tiles</a>',
+});
+const EXAGGERATION = 1.5;
+
 export class LiveMap {
   constructor(container, { theme = 'light', styleUrl, center = [-3.1883, 55.9533], zoom = 12.4, onPick = () => {}, onViewChange = () => {}, onFollowEnd = () => {} } = {}) {
     this.theme = theme;
@@ -110,6 +122,18 @@ export class LiveMap {
     this.radar = null; // { host, frames, index, on }
     this.routes = null; // RouteIndex, once route shapes arrive
     this.routeLines = {};
+    // 3D: terrain under everything, vehicles sitting on it
+    this.terrainOn = false;
+    this.elevCache = new Map();
+    this.terrainV = 0;
+    this.sun = { az: 200, alt: 25 };
+    // riding along
+    this.followOrbit = false;
+    this.followZoom = 16.6;
+    this.followPitch = 64;
+    this.userActive = false;
+    this.userUntil = 0;
+    this.lastCam = nowS();
 
     this.map = new maplibregl.Map({
       container,
@@ -121,6 +145,16 @@ export class LiveMap {
       maxPitch: 75,
       attributionControl: { compact: true },
     });
+    // deck.gl reads the terrain height under the camera from map.transform,
+    // which MapLibre 6 no longer exposes; lend it the public equivalent so
+    // the overlay lines up with hills in 3D.
+    if (!('transform' in this.map)) {
+      const map = this.map;
+      Object.defineProperty(map, 'transform', {
+        configurable: true,
+        get: () => ({ elevation: map.getTerrain?.() ? map.getCenterElevation() : 0, height: map.getCanvas().clientHeight }),
+      });
+    }
     this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
     this.overlay = new MapboxOverlay({
       interleaved: false,
@@ -138,17 +172,50 @@ export class LiveMap {
     this.map.on('style.load', () => {
       this.applyTint();
       this.applyRadar();
+      this.applyTerrain();
     });
-    const stopCamera = (e) => {
+    // Riding along survives you poking the map: zoom and tilt are adopted as
+    // the new ride camera; a drag or twist lets you look around for a few
+    // seconds, then the camera glides back to the vehicle.
+    const userStart = (e) => {
       if (!e.originalEvent) return;
-      if (this.followId) {
-        this.followId = null;
-        this.onFollowEnd();
-      }
-      this.orbit = false;
+      if (this.followId) this.userActive = true;
+      else if (e.type === 'dragstart') this.orbit = false;
     };
-    this.map.on('dragstart', stopCamera);
-    this.map.on('wheel', stopCamera);
+    const userEnd = (e) => {
+      if (!e.originalEvent || !this.followId) return;
+      this.userActive = false;
+      const t = nowS();
+      if (e.type === 'zoomend') {
+        this.followZoom = Math.min(18.5, Math.max(12, this.map.getZoom()));
+        this.userUntil = Math.max(this.userUntil, t + 0.3);
+      } else if (e.type === 'pitchend') {
+        this.followPitch = Math.min(75, Math.max(0, this.map.getPitch()));
+        this.userUntil = Math.max(this.userUntil, t + 0.3);
+      } else {
+        if (e.type === 'rotateend') this.followBearing = this.map.getBearing();
+        this.userUntil = t + 3.5;
+        this.followStart = t + 3.5; // start easing back gently
+      }
+    };
+    for (const ev of ['dragstart', 'rotatestart', 'pitchstart']) this.map.on(ev, userStart);
+    for (const ev of ['dragend', 'rotateend', 'pitchend']) this.map.on(ev, userEnd);
+    // zooming (wheel, pinch, buttons) just pauses the camera; the zoom you
+    // end up at becomes the ride zoom
+    this.map.on('wheel', () => {
+      if (this.followId) this.userUntil = Math.max(this.userUntil, nowS() + 0.6);
+    });
+    this.map.on('zoomstart', (e) => {
+      if (this.followId && e.originalEvent) this.userUntil = Math.max(this.userUntil, nowS() + 0.6);
+    });
+    // elevation becomes available as terrain tiles arrive
+    this.map.on('idle', () => {
+      if (this.terrainOn && this.elevMiss) {
+        this.elevMiss = false;
+        this.elevCache.clear();
+        this.terrainV += 1;
+      }
+    });
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -173,7 +240,96 @@ export class LiveMap {
   // ------------------------------------------------------------ camera
 
   set3D(on) {
-    this.map.easeTo({ pitch: on ? 58 : 0, bearing: on ? -18 : 0, zoom: Math.max(this.map.getZoom(), on ? 14.2 : 0), duration: 1600, essential: true });
+    this.setTerrain(on);
+    if (this.followId) return;
+    this.map.easeTo({ pitch: on ? 62 : 0, bearing: on ? -18 : 0, zoom: on ? Math.max(this.map.getZoom(), 15.2) : this.map.getZoom(), duration: 1800, essential: true });
+  }
+
+  setTerrain(on) {
+    this.terrainOn = on;
+    this.elevCache.clear();
+    this.terrainV += 1;
+    this.applyTerrain();
+  }
+
+  // Where the sun is, so buildings are lit (and shaded) from the right side.
+  setSun(az, alt) {
+    this.sun = { az, alt };
+    if (this.terrainOn) this.applyLight();
+  }
+
+  applyLight() {
+    const { az, alt } = this.sun;
+    const up = alt > 0;
+    // after dark, a soft cool light from high in the south-west (street glow and moon)
+    const polar = up ? Math.min(80, Math.max(25, 90 - alt)) : 35;
+    this.map.setLight({
+      anchor: 'map',
+      position: [1.5, up ? az : 220, polar],
+      color: up ? (alt < 10 ? '#ffd9a8' : '#fffaf0') : '#b8c4ff',
+      intensity: up ? 0.42 : 0.25,
+    });
+  }
+
+  applyTerrain() {
+    const m = this.map;
+    const style = m.getStyle?.();
+    if (!style) return;
+    const dark = this.theme === 'dark';
+    try {
+      if (this.terrainOn) {
+        if (!m.getSource('auld-dem')) m.addSource('auld-dem', DEM());
+        if (!m.getSource('auld-hs')) m.addSource('auld-hs', DEM());
+        if (!m.getLayer('auld-hillshade')) {
+          const before = style.layers.find((l) => l.type === 'fill-extrusion' || l.type === 'symbol' || l.id === 'sky-tint')?.id;
+          m.addLayer({
+            id: 'auld-hillshade',
+            type: 'hillshade',
+            source: 'auld-hs',
+            paint: {
+              'hillshade-exaggeration': 0.32,
+              'hillshade-shadow-color': dark ? '#000000' : '#5b4d6e',
+              'hillshade-highlight-color': dark ? '#3a3f4a' : '#fffaf0',
+              'hillshade-accent-color': dark ? '#101216' : '#7d6b8f',
+            },
+          }, before);
+        }
+        m.setTerrain({ source: 'auld-dem', exaggeration: EXAGGERATION });
+        m.setSky(dark
+          ? { 'sky-color': '#0d1220', 'horizon-color': '#28304a', 'fog-color': '#1b1e24', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.5, 'atmosphere-blend': 0 }
+          : { 'sky-color': '#bcd6ee', 'horizon-color': '#f3e9dc', 'fog-color': '#ece5d8', 'sky-horizon-blend': 0.55, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.35, 'atmosphere-blend': 0 });
+        this.applyLight();
+        // fuller, lit buildings: shading up the walls, and from a little further out
+        for (const l of style.layers) {
+          if (l.type !== 'fill-extrusion') continue;
+          m.setPaintProperty(l.id, 'fill-extrusion-vertical-gradient', true);
+          m.setPaintProperty(l.id, 'fill-extrusion-opacity', 0.95);
+          m.setLayerZoomRange(l.id, Math.min(l.minzoom ?? 14, 13.5), l.maxzoom ?? 24);
+        }
+      } else if (m.getTerrain?.()) {
+        m.setTerrain(null);
+        if (m.getLayer('auld-hillshade')) m.removeLayer('auld-hillshade');
+      }
+    } catch (err) {
+      console.warn('3D terrain unavailable', err);
+    }
+  }
+
+  // [lon, lat] lifted onto the terrain when it's on
+  g(lon, lat) {
+    if (!this.terrainOn) return [lon, lat];
+    const k = `${lon.toFixed(4)},${lat.toFixed(4)}`;
+    let z = this.elevCache.get(k);
+    if (z === undefined) {
+      z = this.map.queryTerrainElevation([lon, lat]);
+      if (z == null) {
+        this.elevMiss = true;
+        return [lon, lat, 0];
+      }
+      if (this.elevCache.size > 60000) this.elevCache.clear();
+      this.elevCache.set(k, z);
+    }
+    return [lon, lat, z + 1.5];
   }
 
   setOrbit(on) {
@@ -181,11 +337,29 @@ export class LiveMap {
     if (on && this.map.getPitch() < 30) this.set3D(true);
   }
 
-  follow(id) {
+  follow(id, { orbit = this.followOrbit } = {}) {
+    if (!this.followId) {
+      this.followZoom = 16.6;
+      this.followPitch = this.terrainOn ? 66 : 62;
+    }
     this.followId = id;
     this.followBearing = this.map.getBearing();
     this.followStart = nowS();
+    this.followOrbit = !!orbit && !!id;
+    this.userActive = false;
+    this.userUntil = 0;
     this.orbit = false;
+  }
+
+  setFollowOrbit(on) {
+    this.followOrbit = on;
+    this.followBearing = this.map.getBearing();
+  }
+
+  // where the vehicle being ridden is right now
+  followPosition() {
+    const e = this.followId && this.entries.get(this.followId);
+    return e ? this.position(e, nowS()) : null;
   }
 
   // ------------------------------------------------------------ data in
@@ -425,6 +599,9 @@ export class LiveMap {
   };
 
   camera() {
+    const t = nowS();
+    const dt = Math.min(0.1, t - this.lastCam);
+    this.lastCam = t;
     if (this.followId) {
       const e = this.entries.get(this.followId);
       if (!e) {
@@ -432,20 +609,37 @@ export class LiveMap {
         this.onFollowEnd();
         return;
       }
-      const pos = this.position(e, nowS());
-      const target = this.headingOf(e, nowS()) ?? this.followBearing;
-      this.followBearing += shortestTurn(this.followBearing, target) * 0.02;
-      const settle = Math.min(1, (nowS() - this.followStart) / 2.5);
+      // hands off while you're zooming, tilting or looking around, then keep
+      // whatever zoom and tilt you left it at
+      if (this.userActive || t < this.userUntil || this.map.isZooming()) {
+        this.adopt = true;
+        return;
+      }
+      if (this.adopt) {
+        this.adopt = false;
+        this.followZoom = Math.min(18.5, Math.max(12, this.map.getZoom()));
+        this.followPitch = Math.min(75, Math.max(0, this.map.getPitch()));
+      }
+      const pos = this.position(e, t);
+      if (this.followOrbit) {
+        this.followBearing = (this.followBearing + dt * 9) % 360;
+      } else {
+        const target = this.headingOf(e, t) ?? this.followBearing;
+        this.followBearing += shortestTurn(this.followBearing, target) * 0.02;
+      }
+      const settle = Math.min(1, Math.max(0, (t - this.followStart) / 2.5));
       const c = this.map.getCenter();
-      const ease = 0.08 + settle * 0.5;
+      const ease = 0.06 + settle * 0.5;
+      const z = this.map.getZoom();
+      const p = this.map.getPitch();
       this.map.jumpTo({
         center: [c.lng + (pos[0] - c.lng) * ease, c.lat + (pos[1] - c.lat) * ease],
         bearing: this.followBearing,
-        pitch: this.map.getPitch() + (64 - this.map.getPitch()) * 0.04,
-        zoom: this.map.getZoom() + (16.6 - this.map.getZoom()) * 0.04,
+        pitch: p + (this.followPitch - p) * 0.04,
+        zoom: z + (this.followZoom - z) * 0.04,
       });
     } else if (this.orbit && !this.map.isMoving()) {
-      this.map.setBearing(this.map.getBearing() + 0.06);
+      this.map.setBearing(this.map.getBearing() + dt * 3.6);
     }
   }
 
@@ -456,8 +650,10 @@ export class LiveMap {
     const night = this.night;
     const list = [...this.entries.values()];
     const vis = this.filter ? list.filter((e) => e.v.service === this.filter) : list;
+    const lift = this.terrainOn;
     for (const e of vis) {
       e.pos = this.position(e, t);
+      if (lift) e.pos = this.g(e.pos[0], e.pos[1]);
       this.headingOf(e, t);
       e.alpha = Math.min(1, (t - e.born) / 1.2);
     }
@@ -475,7 +671,7 @@ export class LiveMap {
           new PathLayer({
             id: 'route-casing',
             data: lines,
-            getPath: (l) => l,
+            getPath: (l) => (lift ? l.map((q) => this.g(q[0], q[1])) : l),
             getColor: dark ? [20, 22, 26, 200] : [255, 255, 255, 230],
             widthMinPixels: 8,
             capRounded: true,
@@ -484,12 +680,12 @@ export class LiveMap {
           new PathLayer({
             id: 'route-line',
             data: lines,
-            getPath: (l) => l,
+            getPath: (l) => (lift ? l.map((q) => this.g(q[0], q[1])) : l),
             getColor: [...c, 170],
             widthMinPixels: 4,
             capRounded: true,
             jointRounded: true,
-            updateTriggers: { getColor: this.filter },
+            updateTriggers: { getColor: this.filter, getPath: this.terrainV },
           }),
         );
       }
@@ -503,7 +699,7 @@ export class LiveMap {
         new ScatterplotLayer({
           id: 'rings',
           data: rings,
-          getPosition: () => [this.home.lon, this.home.lat],
+          getPosition: () => this.g(this.home.lon, this.home.lat),
           getRadius: (d) => d.r,
           radiusUnits: 'meters',
           filled: true,
@@ -511,11 +707,12 @@ export class LiveMap {
           getFillColor: (d) => [37, 99, 235, d.m === 5 ? 14 : 6],
           getLineColor: [37, 99, 235, 110],
           lineWidthMinPixels: 1.2,
+          updateTriggers: { getPosition: this.terrainV },
         }),
         new TextLayer({
           id: 'ring-labels',
           data: rings,
-          getPosition: (d) => [this.home.lon, this.home.lat + d.r / 111320],
+          getPosition: (d) => this.g(this.home.lon, this.home.lat + d.r / 111320),
           getText: (d) => `${d.m} min walk`,
           getSize: 11,
           getColor: [37, 99, 235, 220],
@@ -525,6 +722,7 @@ export class LiveMap {
           background: true,
           getBackgroundColor: dark ? [20, 22, 26, 200] : [255, 255, 255, 210],
           backgroundPadding: [5, 2],
+          updateTriggers: { getPosition: this.terrainV },
         }),
       );
     }
@@ -534,7 +732,7 @@ export class LiveMap {
         new ScatterplotLayer({
           id: 'stops',
           data: this.stops,
-          getPosition: (s) => [s.lon, s.lat],
+          getPosition: (s) => this.g(s.lon, s.lat),
           getRadius: (s) => (this.favStops.has(s.code) ? 6 : 4),
           radiusUnits: 'pixels',
           getFillColor: (s) => (this.favStops.has(s.code) ? [200, 162, 74, 255] : dark ? [40, 44, 52, 255] : [255, 255, 255, 255]),
@@ -542,7 +740,7 @@ export class LiveMap {
           stroked: true,
           lineWidthMinPixels: 1.5,
           pickable: true,
-          updateTriggers: { getRadius: [...this.favStops].join(), getFillColor: [this.theme, [...this.favStops].join()] },
+          updateTriggers: { getPosition: this.terrainV, getRadius: [...this.favStops].join(), getFillColor: [this.theme, [...this.favStops].join()] },
           onClick: (info) => this.onPick({ type: 'stop', stop: info.object }),
         }),
       );
@@ -553,7 +751,7 @@ export class LiveMap {
         new ScatterplotLayer({
           id: 'heritage',
           data: this.heritage,
-          getPosition: (h) => [h.lon, h.lat],
+          getPosition: (h) => this.g(h.lon, h.lat),
           getRadius: 5,
           radiusUnits: 'pixels',
           getFillColor: [200, 162, 74, 110],
@@ -562,6 +760,7 @@ export class LiveMap {
           lineWidthMinPixels: 1,
           pickable: true,
           onClick: (info) => this.onPick({ type: 'heritage', item: info.object }),
+          updateTriggers: { getPosition: this.terrainV },
         }),
       );
     }
@@ -572,16 +771,16 @@ export class LiveMap {
         new ScatterplotLayer({
           id: 'event-halo',
           data: this.events,
-          getPosition: (e) => [e.lon, e.lat],
+          getPosition: (e) => this.g(e.lon, e.lat),
           getRadius: 9 + pulse * 5,
           radiusUnits: 'pixels',
           getFillColor: [236, 72, 153, 40],
-          updateTriggers: { getRadius: pulse },
+          updateTriggers: { getPosition: this.terrainV, getRadius: pulse },
         }),
         new ScatterplotLayer({
           id: 'events',
           data: this.events,
-          getPosition: (e) => [e.lon, e.lat],
+          getPosition: (e) => this.g(e.lon, e.lat),
           getRadius: 6,
           radiusUnits: 'pixels',
           getFillColor: [236, 72, 153, 240],
@@ -590,6 +789,7 @@ export class LiveMap {
           lineWidthMinPixels: 2,
           pickable: true,
           onClick: (info) => this.onPick({ type: 'event', event: info.object }),
+          updateTriggers: { getPosition: this.terrainV },
         }),
       );
     }
@@ -599,7 +799,7 @@ export class LiveMap {
         new TripsLayer({
           id: 'trails',
           data: vis,
-          getPath: (e) => e.trail,
+          getPath: (e) => (lift ? e.trail.map((q) => this.g(q[0], q[1])) : e.trail),
           getTimestamps: (e) => e.times,
           getColor: (e) => this.colourOf(e.v),
           opacity: dark ? 0.75 : 0.5 + night * 0.35,
@@ -609,7 +809,7 @@ export class LiveMap {
           fadeTrail: true,
           trailLength: TRAIL_S,
           currentTime: t,
-          updateTriggers: { getPath: this.trailVersion, getTimestamps: this.trailVersion, getColor: [this.trailVersion, this.colourMode] },
+          updateTriggers: { getPath: [this.trailVersion, this.terrainV], getTimestamps: this.trailVersion, getColor: [this.trailVersion, this.colourMode] },
         }),
       );
       if (night > 0.3) {
@@ -617,7 +817,7 @@ export class LiveMap {
           new TripsLayer({
             id: 'trails-glow',
             data: vis,
-            getPath: (e) => e.trail,
+            getPath: (e) => (lift ? e.trail.map((q) => this.g(q[0], q[1])) : e.trail),
             getTimestamps: (e) => e.times,
             getColor: (e) => this.colourOf(e.v),
             opacity: 0.22 * night,
@@ -627,7 +827,7 @@ export class LiveMap {
             fadeTrail: true,
             trailLength: TRAIL_S * 0.7,
             currentTime: t,
-            updateTriggers: { getPath: this.trailVersion, getTimestamps: this.trailVersion, getColor: [this.trailVersion, this.colourMode] },
+            updateTriggers: { getPath: [this.trailVersion, this.terrainV], getTimestamps: this.trailVersion, getColor: [this.trailVersion, this.colourMode] },
           }),
         );
       }
@@ -638,7 +838,7 @@ export class LiveMap {
         new ScatterplotLayer({
           id: 'ghosts',
           data: this.ghosts,
-          getPosition: (g) => [g.lon, g.lat],
+          getPosition: (g) => this.g(g.lon, g.lat),
           getRadius: 9 + pulse * 6,
           radiusUnits: 'pixels',
           getFillColor: (g) => [...serviceColour(g.service, g.mode), 30],
@@ -646,18 +846,19 @@ export class LiveMap {
           stroked: true,
           lineWidthMinPixels: 1.5,
           pickable: true,
-          updateTriggers: { getRadius: pulse, getLineColor: pulse },
+          updateTriggers: { getPosition: this.terrainV, getRadius: pulse, getLineColor: pulse },
           onClick: (info) => this.onPick({ type: 'ghost', ghost: info.object }),
         }),
         new TextLayer({
           id: 'ghost-labels',
           data: this.ghosts,
-          getPosition: (g) => [g.lon, g.lat],
+          getPosition: (g) => this.g(g.lon, g.lat),
           getText: (g) => g.service,
           getSize: 10,
           getColor: (g) => [...serviceColour(g.service, g.mode), 150],
           fontFamily: FONT,
           fontWeight: 700,
+          updateTriggers: { getPosition: this.terrainV },
         }),
       );
     }
@@ -681,7 +882,7 @@ export class LiveMap {
         new TextLayer({
           id: 'bunch-labels',
           data: zoom >= 13 ? pairs : [],
-          getPosition: (p) => [(p.a[0] + p.c[0]) / 2, (p.a[1] + p.c[1]) / 2],
+          getPosition: (p) => this.g((p.a[0] + p.c[0]) / 2, (p.a[1] + p.c[1]) / 2),
           getText: (p) => `${p.b.service}s bunched`,
           getSize: 10,
           getColor: [255, 255, 255, 255],
@@ -790,14 +991,14 @@ export class LiveMap {
         new ScatterplotLayer({
           id: 'home',
           data: [this.home],
-          getPosition: (h) => [h.lon, h.lat],
+          getPosition: (h) => this.g(h.lon, h.lat),
           getRadius: 7 + pulse * 2,
           radiusUnits: 'pixels',
           getFillColor: [37, 99, 235, 230],
           getLineColor: [255, 255, 255, 255],
           stroked: true,
           lineWidthMinPixels: 3,
-          updateTriggers: { getRadius: pulse },
+          updateTriggers: { getPosition: this.terrainV, getRadius: pulse },
         }),
       );
     }
@@ -810,14 +1011,14 @@ export class LiveMap {
         new ScatterplotLayer({
           id: 'gun',
           data: rings,
-          getPosition: () => CASTLE,
+          getPosition: () => this.g(...CASTLE),
           getRadius: (r) => 10 + r.k * 70,
           radiusUnits: 'pixels',
           getFillColor: (r) => [120, 120, 120, Math.max(0, 90 - r.k * 18)],
           getLineColor: (r) => [80, 80, 80, Math.max(0, 160 - r.k * 30)],
           stroked: true,
           lineWidthMinPixels: 2,
-          updateTriggers: { getRadius: t, getFillColor: t, getLineColor: t },
+          updateTriggers: { getPosition: this.terrainV, getRadius: t, getFillColor: t, getLineColor: t },
         }),
       );
     }

@@ -20,7 +20,10 @@ Light by default (dark is available), installable on your phone's home screen, a
 
 **Look and feel**
 - **Sky light:** the map follows the real sun over Edinburgh. Golden hour washes it amber, twilight turns it violet, and after dark the streets dim while every vehicle glows in its own colour with luminous trails. Preview any of them with `?sky=night`, `?sky=golden` and so on.
-- **3D, orbit and Ride along:** tilt the city into 3D, let the camera drift slowly around it, or pick any bus or tram and have the camera follow it through the streets.
+- **Real 3D:** the city on its actual terrain, so Arthur's Seat, Castle Rock and Calton Hill rise out of the map, with hill shading, a sky at the horizon and buildings lit and shaded from wherever the sun really is. Buses and trams ride on the ground, up and down the hills. Elevation comes from the open Terrain Tiles and is cached on your server after first use.
+- **Ride a bus or a tram:** the camera follows one through the streets (Ride a bus picks from your favourite services first). Zoom and tilt as you like and the ride keeps your view; drag to look around and it glides back. Turn on **Orbit** to circle slowly round it, or hop to the **Next** one.
+- **Passing places:** while you ride, cards pop up about the buildings and places you're going past, from Wikipedia, at most one every half minute.
+- **Remembers your setup:** layers, colour mode and rain radar stay as you left them, on every device.
 - **Colour by service, speed or punctuality:** speed reveals where traffic is crawling; punctuality shows which buses are early or late.
 - **Rain radar:** the last two hours of rain as an animated loop (RainViewer).
 - **Walk rings:** 5 to 20 minute walking rings around home.
@@ -30,13 +33,12 @@ Light by default (dark is available), installable on your phone's home screen, a
 - **Auld's own map:** on first start Auld cuts Edinburgh and the Lothians (about 30 MB) out of the latest [Protomaps](https://protomaps.com) OpenStreetMap build and serves it itself, drawn in its own palette (warm paper, Edinburgh greens, heather labels) with 3D buildings up close. No outside map service once it's built; until then, and if you'd rather, OpenFreeMap styles are a tap away in Settings.
 
 **Experimental**
-- **♪ Listen:** the live network as generative music. Each bus that moves plays a soft note: pitch from how far north it is, stereo position from east to west, brightness from speed. Trams ring a bell, bunched buses play an uneasy pair, and a slow, tape-wobbly drone sits underneath (with rain noise when it's raining).
+- **♪ Listen:** the live network as generative music. Each bus that moves plays a note: pitch from how far north it is, stereo position from east to west, brightness from speed. Trams get their own voice and bunched buses play an uneasy pair. Six styles: **Drift** (soft plucks and a breathing drone), **Faded tape** (warped, nostalgic pads with tape crackle), **Clockwork** (glitchy blips on a ticking groove), **Music box**, **Glass** (shimmering bells) and **Night bus** (rolling drum & bass with a deep sub). The beat gets busier as the network does. The player lives in the menu bar, so the music carries on as you move between pages, and picks up again on your first tap after a reload.
 - **Departure board** (`/board`): a split-flap board of your stops for an iPad or TV, with clattering flaps, the time, weather and your picks. Full screen with the screen kept awake.
 - **⌘K command palette:** jump to any stop, service, event or page, or trigger party tricks (radar, 3D, ride a tram, fire the gun, preview the night).
 
-**Plan**
-- Favourite stops become live boards showing **when to leave**: walking time from home at your pace, plus a buffer, shown as *Leave in 4 min*, *Leave now* or *Too late to walk*.
-- **Leave Now nudges:** set a stop, services, days and time window, and Auld pushes "Leave in 3 min for the 23" to your phone and watch (ntfy), to Home Assistant, or speaks it on a speaker. It mentions if the bus is late and if rain is due.
+**Stops**
+- Tap any stop on the map for its live board, with **when to leave** worked out from your walking pace (*Leave in 4 min*, *Leave now*, *Too late to walk*). Star a stop to add it to the departure board.
 
 **Events and For You**
 - Hyperlocal listings from TownSpot (55 Edinburgh neighbourhoods), plus the Edinburgh Festivals if you add a key. Filter by time window, free, kids and family, category, walking distance and source.
@@ -82,8 +84,8 @@ The demo pill disappears and real vehicles take over. `TRACKER_OPERATORS` defaul
 
 | What | Where | In git? |
 |---|---|---|
-| Your name, home location, interests, favourites, nudges | In-app Settings, stored in the `auld-data` volume (SQLite) | Never |
-| API keys, ntfy topic, Home Assistant token, password | `.env` | Never (git-ignored) |
+| Your name, home location, interests, favourites, map choices | In-app Settings, stored in the `auld-data` volume (SQLite) | Never |
+| API keys, ntfy topic, Home Assistant token, SMTP2GO key, password | `.env` | Never (git-ignored) |
 | Replay history and feedback | `auld-data` volume | Never |
 | Code and defaults | This repo | Yes: nothing personal |
 
@@ -97,8 +99,9 @@ Everything is in [`.env.example`](.env.example) with comments. The highlights:
 |---|---|
 | `TRACKER_API_KEY` | Edinburgh Travel Tracker key. Empty means demo mode |
 | `APP_PASSWORD` | Browser login (user `auld`) for the whole app |
-| `NTFY_TOPIC` | ntfy topic for nudges and digests. Use a long random name, since anyone with the topic can read it |
-| `HA_URL`, `HA_TOKEN` | Home Assistant. Add `HA_NOTIFY_SERVICE` for phone notifications, and/or `HA_TTS_ENTITY` + `HA_MEDIA_PLAYER` for spoken nudges |
+| `NTFY_TOPIC` | ntfy topic for the weekly digest. Use a long random name, since anyone with the topic can read it |
+| `SMTP2GO_API_KEY`, `SMTP2GO_SENDER`, `SMTP2GO_TO` | Email via SMTP2GO: an API key allowed to use `/email/send`, a verified sender, and one or more recipients (comma-separated) |
+| `HA_URL`, `HA_TOKEN` | Home Assistant. Add `HA_NOTIFY_SERVICE` for phone notifications, and/or `HA_TTS_ENTITY` + `HA_MEDIA_PLAYER` to have it spoken |
 | `FESTIVALS_API_KEY`, `FESTIVALS_API_SECRET` | Edinburgh Festivals Listings API (free account). Fringe data needs separate approval: `FESTIVALS_INCLUDE_FRINGE` |
 | `LLM_BASE_URL` | Optional OpenAI-compatible embeddings endpoint, e.g. `http://ollama:11434/v1` |
 | `WAQI_TOKEN` | Optional air-quality station markers |
@@ -133,6 +136,8 @@ cd server && npm test
 - **Rain radar:** weather data by [RainViewer](https://www.rainviewer.com) (free for personal use).
 - **Map:** [Protomaps](https://protomaps.com) basemap, built from © OpenStreetMap contributors (ODbL), with Noto Sans fonts (SIL OFL) and icons derived from tangrams/icons (MIT). OpenFreeMap styles as an alternative.
 - **Route shapes:** © OpenStreetMap contributors (ODbL), via the Overpass API.
+- **Terrain:** [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS Open Data (Mapzen/Tilezen), which include data from SRTM and, for Great Britain, Ordnance Survey (© Crown copyright and database right).
+- **Passing places:** text and images from [Wikipedia](https://en.wikipedia.org), CC BY-SA 4.0; each card links to its article.
 
 Auld is an independent personal project and is not affiliated with or endorsed by any of the above.
 

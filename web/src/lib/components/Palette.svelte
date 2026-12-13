@@ -15,7 +15,6 @@
 
   const PAGES = [
     { label: 'Live map', hint: 'Page', href: '/', icon: '◎' },
-    { label: 'Plan: favourite stops and nudges', hint: 'Page', href: '/plan', icon: '⏱' },
     { label: 'Events: what’s on', hint: 'Page', href: '/events', icon: '▦' },
     { label: 'For You', hint: 'Page', href: '/for-you', icon: '★' },
     { label: 'City: weather, rivers, air, sky', hint: 'Page', href: '/city', icon: '⌂' },

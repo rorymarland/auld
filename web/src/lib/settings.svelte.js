@@ -16,6 +16,9 @@ export const settings = $state({
   layers: { trails: true, stops: true, heritage: true, ghosts: true, air: true },
   digest: { enabled: false, dow: 7, time: '18:00' },
   kidsFriendly: false,
+  live: { trails: true, stops: true, heritage: true, ghosts: true, events: true, rings: true, bunching: true, radar: false, colourMode: 'service' },
+  skyLight: 'sun',
+  music: { style: 'drift', volume: 0.6 },
 });
 
 // Whether Auld's own Edinburgh tiles have been built on the server yet.
@@ -32,6 +35,21 @@ export async function saveSettings(patch) {
   const s = await api.put('/settings', patch);
   Object.assign(settings, s);
   applyTheme();
+}
+
+// Small, frequent changes (a layer chip, the volume slider): update at once,
+// save to the server shortly after so a flurry of taps is one request.
+const pending = {};
+let saveTimer;
+export function saveSoon(key, patch) {
+  settings[key] = { ...settings[key], ...patch };
+  pending[key] = settings[key];
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const body = { ...pending };
+    for (const k of Object.keys(pending)) delete pending[k];
+    api.put('/settings', body).catch(() => {});
+  }, 600);
 }
 
 export function applyTheme() {

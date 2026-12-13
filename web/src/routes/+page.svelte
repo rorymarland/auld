@@ -4,11 +4,12 @@
   import { api } from '#lib/api.js';
   import { LiveMap, COLOUR_MODES } from '#lib/map/engine.js';
   import { onVehicles, live } from '#lib/live.svelte.js';
-  import { settings, isDark, mapStyleUrl, toggleFavouriteService } from '#lib/settings.svelte.js';
+  import { settings, isDark, mapStyleUrl, toggleFavouriteService, saveSoon, saveSettings } from '#lib/settings.svelte.js';
+  import { music, toggleMusic, setMusicView } from '#lib/music.svelte.js';
   import Atmosphere from '#lib/components/Atmosphere.svelte';
   import { hogmanay, weatherMode } from '#lib/season.js';
   import { hm, nextGun, weatherWords, minutes, when } from '#lib/format.js';
-  import { sunAltitude, skyPhase, phaseLabel } from '#lib/sky.js';
+  import { sunAltitude, sunPosition, skyFor, phaseLabel } from '#lib/sky.js';
   import { soundscape } from '#lib/sound.js';
   import { css } from '#lib/map/colours.js';
   import StopBoard from '#lib/components/StopBoard.svelte';
@@ -30,19 +31,20 @@
   let todaysEvents = $state([]);
   let whisperIdx = $state(0);
   let now = $state(new Date());
-  let layers = $state({ trails: true, stops: true, heritage: true, ghosts: true, events: true, rings: true, bunching: true });
+  // layer and colour choices are remembered (Settings › live)
+  const layers = $derived(settings.live);
+  const toggleLayer = (k) => saveSoon('live', { [k]: !settings.live[k] });
   let ghostCount = $state(0);
   let bunchCount = $state(0);
-  let colourMode = $state('service');
-  let skyOn = $state(true);
+  const colourMode = $derived(settings.live.colourMode || 'service');
+  const skyOn = $derived(settings.skyLight !== 'off');
+  let radarRestored = false;
   let threeD = $state(false);
   let orbit = $state(false);
   let following = $state(null);
   let radarOn = $state(false);
   let radarTime = $state(null);
   let radarData = null;
-  let listening = $state(false);
-  let volume = $state(0.6);
   let toolsOpen = $state(typeof innerWidth === 'undefined' || innerWidth > 860);
   let lastVehicles = null;
 
@@ -57,7 +59,8 @@
   const home = () => settings.home || { lat: 55.9533, lon: -3.1883 };
   // ?sky=night (or dusk, twilight, golden, day) previews the lighting
   const SKY_PREVIEW = { night: -15, dusk: -8, twilight: -3, golden: 3, day: 30 };
-  const sky = $derived(skyPhase(SKY_PREVIEW[page.url.searchParams.get('sky')] ?? sunAltitude(now, home().lat, home().lon)));
+  const skyAlt = $derived(SKY_PREVIEW[page.url.searchParams.get('sky')] ?? sunAltitude(now, home().lat, home().lon));
+  const sky = $derived(skyFor(skyAlt, page.url.searchParams.get('sky') ? 'sun' : settings.skyLight));
 
   onMount(() => {
     map = new LiveMap(el, {
@@ -73,11 +76,11 @@
     });
     view = map.view();
     window.auldMap = map; // handy for poking from the console
+    setMusicView(() => map.view());
     const off = onVehicles((d) => {
       map.updateVehicles(d);
       lastVehicles = d;
       bunchCount = d.bunches?.length || 0;
-      soundscape.play(d, map.view());
     });
     // trails straight away, from the server's last few minutes
     api.get('/recent').then((r) => map.seedTrails(r)).catch(() => {}).finally(() =>
@@ -126,7 +129,8 @@
       clearInterval(whisper);
       window.removeEventListener('auld:gun', gun);
       themeObserver.disconnect();
-      soundscape.stop();
+      setMusicView(null);
+      clearInterval(factTimer);
       map.destroy();
     };
   });
@@ -143,8 +147,21 @@
   $effect(() => map?.setLayers({ ...layers }));
   $effect(() => map?.setFilter(filter.trim().toUpperCase()));
   $effect(() => map?.setColourMode(colourMode));
-  $effect(() => map?.setNight(skyOn ? sky.night : 0));
-  $effect(() => map?.setTint(skyOn ? sky.tint : null));
+  $effect(() => map?.setNight(sky.night));
+  $effect(() => map?.setTint(sky.tint));
+  // light 3D buildings from where the sun actually is (checked each minute)
+  $effect(() => {
+    void Math.floor(now.getTime() / 60000);
+    const sp = sunPosition(now, home().lat, home().lon);
+    map?.setSun(sp.az, SKY_PREVIEW[page.url.searchParams.get('sky')] ?? sp.alt);
+  });
+  // bring the radar back if it was on last time
+  $effect(() => {
+    if (map && settings.loaded && !radarRestored) {
+      radarRestored = true;
+      if (settings.live.radar && !radarOn) toggleRadar(true);
+    }
+  });
   $effect(() => {
     soundscape.setWeather({ raining: (city?.weather?.current?.precipitation || 0) > 0.05, night: sky.night });
   });
@@ -242,6 +259,7 @@
 
   async function toggleRadar(force) {
     radarOn = typeof force === 'boolean' ? force : !radarOn;
+    if (typeof force !== 'boolean') saveSoon('live', { radar: radarOn });
     if (radarOn && !radarData) {
       radarData = await api.get('/radar').catch(() => null);
       if (!radarData?.frames?.length) {
@@ -252,33 +270,75 @@
     } else map.setRadar(null, radarOn);
   }
 
-  async function toggleListen() {
-    listening = !listening;
-    if (listening) {
-      await soundscape.start();
-      if (lastVehicles) soundscape.play(lastVehicles, map.view());
-    } else soundscape.stop();
-  }
-  $effect(() => soundscape.setVolume(volume));
 
+  let rideOrbit = $state(false);
+  let was3D = false;
   function startFollow(id, v) {
-    following = { id, service: v.service, mode: v.mode };
+    if (!following) was3D = threeD;
+    following = { id, service: v.service, mode: v.mode, destination: v.destination || '' };
     picked = null;
-    threeD = true;
-    map.follow(id);
+    if (innerWidth < 1500) toolsOpen = false;
+    if (!threeD) {
+      threeD = true;
+      map.setTerrain(true);
+    }
+    map.follow(id, { orbit: rideOrbit });
+    seenFacts = new Set();
+    fact = null;
+    nextFactAt = Date.now() + 6000;
   }
   function stopFollow() {
     following = null;
+    fact = null;
     map.follow(null);
-    map.set3D(false);
-    threeD = false;
+    if (!was3D) {
+      map.set3D(false);
+      threeD = false;
+    }
   }
+  function toggleRideOrbit() {
+    rideOrbit = !rideOrbit;
+    map.setFollowOrbit(rideOrbit);
+  }
+  // Ride a bus (favourites first), ride a tram, or hop to another of the same kind
   function followSomething(kind) {
-    const list = lastVehicles?.vehicles || [];
-    const pool = kind === 'tram' ? list.filter((v) => v.mode === 'tram') : list.filter((v) => !kind || kind === 'any' || v.service === kind);
+    const list = (lastVehicles?.vehicles || []).filter((v) => v.id !== following?.id);
+    let pool;
+    if (kind === 'tram') pool = list.filter((v) => v.mode === 'tram');
+    else if (kind === 'bus') {
+      const buses = list.filter((v) => v.mode !== 'tram' && (v.speedKmh == null || v.speedKmh > 3));
+      const favs = buses.filter((v) => settings.favouriteServices.includes(String(v.service).toUpperCase()));
+      pool = favs.length ? favs : buses.length ? buses : list.filter((v) => v.mode !== 'tram');
+    } else pool = list.filter((v) => !kind || kind === 'any' || v.service === kind);
     const v = pool[Math.floor(Math.random() * pool.length)];
     if (v) startFollow(v.id, v);
   }
+
+  // ---------------------------------------------------------------- ride-along facts
+  let fact = $state(null);
+  let seenFacts = new Set();
+  let nextFactAt = 0;
+  let factBusy = false;
+  async function checkFact() {
+    if (!following || factBusy || Date.now() < nextFactAt) return;
+    const pos = map.followPosition();
+    if (!pos) return;
+    factBusy = true;
+    try {
+      const f = await api.get(`/nearby?lat=${pos[1].toFixed(5)}&lon=${pos[0].toFixed(5)}&r=300&exclude=${[...seenFacts].slice(-250).join(',')}`);
+      if (f && following) {
+        seenFacts.add(f.id);
+        fact = f;
+        nextFactAt = Date.now() + 26000; // one card at a time, with a breather between
+        setTimeout(() => fact?.id === f.id && (fact = null), 16000);
+      } else nextFactAt = Date.now() + 5000;
+    } catch {
+      nextFactAt = Date.now() + 20000;
+    } finally {
+      factBusy = false;
+    }
+  }
+  const factTimer = setInterval(checkFact, 2500);
 
   const replayClock = $derived(replay ? hm((replay.from + replayTime) * 1000) : '');
   const weather = $derived(city?.weather);
@@ -358,16 +418,35 @@
   {:else}
     <section class="follow glass fade-in">
       <ServiceBadge service={following.service} mode={following.mode} size="lg" />
-      <div>
-        <strong>Riding along</strong>
-        <div class="muted small">Camera follows this {following.mode === 'tram' ? 'tram' : 'bus'}. Drag the map to stop.</div>
+      <div class="follow-text">
+        <strong>Riding {following.mode === 'tram' ? 'the tram' : `the ${following.service}`}{following.destination ? ` to ${following.destination}` : ''}</strong>
+        <div class="muted small">Zoom and tilt as you like. Drag to look around and it glides back.</div>
       </div>
-      <button class="btn" onclick={stopFollow}>Stop</button>
+      <div class="follow-btns">
+        <button class="btn" class:primary={rideOrbit} onclick={toggleRideOrbit} title="Circle slowly around the vehicle">⟳ Orbit</button>
+        <button class="btn" onclick={() => followSomething(following.mode === 'tram' ? 'tram' : 'bus')} title="Hop onto another one">Next {following.mode === 'tram' ? 'tram' : 'bus'}</button>
+        <button class="btn" onclick={stopFollow}>Stop</button>
+      </div>
     </section>
+    {#if fact}
+      {#key fact.id}
+        <aside class="fact glass" aria-live="polite">
+          {#if fact.thumb}<img src={fact.thumb} alt="" loading="lazy" referrerpolicy="no-referrer" />{/if}
+          <div>
+            <span class="fact-kicker">Passing {fact.distanceM < 60 ? 'right by' : `${fact.distanceM} m from`}</span>
+            <strong>{fact.title}</strong>
+            {#if fact.description}<span class="muted small">{fact.description}</span>{/if}
+            <p>{fact.text}</p>
+            <a class="small" href={fact.url} target="_blank" rel="noopener">From Wikipedia ↗</a>
+          </div>
+          <button class="btn icon ghost" onclick={() => (fact = null)} aria-label="Dismiss">✕</button>
+        </aside>
+      {/key}
+    {/if}
   {/if}
 
   <button class="tools-toggle glass" onclick={() => (toolsOpen = !toolsOpen)} aria-expanded={toolsOpen}>{toolsOpen ? '✕' : '☰ Layers'}</button>
-  {#if toolsOpen && !following}
+  {#if toolsOpen}
     <section class="tools glass fade-in">
       <input type="search" placeholder="Spotlight a service, e.g. 23" bind:value={filter} aria-label="Spotlight a service" />
 
@@ -375,7 +454,7 @@
         <span class="label">Colour by</span>
         <div class="seg">
           {#each Object.entries(COLOUR_MODES) as [k, m]}
-            <button class:on={colourMode === k} onclick={() => (colourMode = k)}>{m.label}</button>
+            <button class:on={colourMode === k} onclick={() => saveSoon('live', { colourMode: k })}>{m.label}</button>
           {/each}
         </div>
         {#if legend}
@@ -386,15 +465,15 @@
       <div class="group">
         <span class="label">Layers</span>
         <div class="chips">
-          <button class="chip" class:on={layers.trails} onclick={() => (layers.trails = !layers.trails)}>Trails</button>
-          <button class="chip" class:on={layers.stops} onclick={() => (layers.stops = !layers.stops)}>Stops</button>
-          <button class="chip" class:on={layers.events} onclick={() => (layers.events = !layers.events)}>Today{todaysEvents.length ? ` · ${todaysEvents.length}` : ''}</button>
-          <button class="chip" class:on={layers.bunching} onclick={() => (layers.bunching = !layers.bunching)} title="Same-service buses running together">Bunching</button>
-          <button class="chip" class:on={layers.ghosts} onclick={() => (layers.ghosts = !layers.ghosts)} title="Buses that should be running but aren’t reporting">Ghosts{ghostCount ? ` · ${ghostCount}` : ''}</button>
+          <button class="chip" class:on={layers.trails} onclick={() => toggleLayer('trails')}>Trails</button>
+          <button class="chip" class:on={layers.stops} onclick={() => toggleLayer('stops')}>Stops</button>
+          <button class="chip" class:on={layers.events} onclick={() => toggleLayer('events')}>Today{todaysEvents.length ? ` · ${todaysEvents.length}` : ''}</button>
+          <button class="chip" class:on={layers.bunching} onclick={() => toggleLayer('bunching')} title="Same-service buses running together">Bunching</button>
+          <button class="chip" class:on={layers.ghosts} onclick={() => toggleLayer('ghosts')} title="Buses that should be running but aren’t reporting">Ghosts{ghostCount ? ` · ${ghostCount}` : ''}</button>
           <button class="chip" class:on={radarOn} onclick={() => toggleRadar()}>Rain radar</button>
-          {#if settings.home}<button class="chip" class:on={layers.rings} onclick={() => (layers.rings = !layers.rings)}>Walk rings</button>{/if}
-          <button class="chip" class:on={layers.heritage} onclick={() => (layers.heritage = !layers.heritage)} title="Category A listed buildings (zoom in)">Heritage</button>
-          <button class="chip" class:on={skyOn} onclick={() => (skyOn = !skyOn)} title="Tint the map with the light outside">Sky light</button>
+          {#if settings.home}<button class="chip" class:on={layers.rings} onclick={() => toggleLayer('rings')}>Walk rings</button>{/if}
+          <button class="chip" class:on={layers.heritage} onclick={() => toggleLayer('heritage')} title="Category A listed buildings (zoom in)">Heritage</button>
+          <button class="chip" class:on={skyOn} onclick={() => saveSettings({ skyLight: skyOn ? 'off' : 'sun' })} title="Tint the map with the light outside (more choices in Settings)">Sky light</button>
         </div>
       </div>
 
@@ -403,13 +482,11 @@
         <div class="chips">
           <button class="chip" class:on={threeD} onclick={() => toggle3D()}>3D</button>
           <button class="chip" class:on={orbit} onclick={toggleOrbit}>Orbit</button>
+          <button class="chip" onclick={() => followSomething('bus')} title="Ride along with a bus (your favourites first)">Ride a bus</button>
           <button class="chip" onclick={() => followSomething('tram')}>Ride a tram</button>
           {#if settings.home}<button class="chip" onclick={() => map.flyTo(settings.home.lon, settings.home.lat, 15.5)}>⌂ Home</button>{/if}
-          <button class="chip" class:on={listening} onclick={toggleListen} title="Hear the network as music">♪ Listen</button>
+          <button class="chip" class:on={music.on} onclick={toggleMusic} title="Hear the network as music (styles and volume in the ♪ menu)">♪ Listen</button>
         </div>
-        {#if listening}
-          <div class="vol"><span class="small muted">Volume</span><input type="range" min="0" max="1" step="0.05" bind:value={volume} aria-label="Volume" /></div>
-        {/if}
       </div>
 
       <div class="replay-row">
@@ -541,7 +618,17 @@
   .replay-row { display: flex; gap: 8px; align-items: center; }
   .tools-toggle { display: none; position: absolute; padding: 8px 14px; border-radius: 999px; cursor: pointer; color: var(--ink); }
 
-  .follow { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 14px; }
+  .follow { position: absolute; top: 76px; left: 16px; max-width: min(560px, calc(100vw - 32px)); display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; flex-wrap: wrap; }
+  .follow-text { min-width: 0; }
+  .follow-btns { display: flex; gap: 6px; }
+  .fact { position: absolute; z-index: 3; left: 16px; bottom: 64px; width: min(420px, calc(100vw - 32px)); display: flex; gap: 12px; padding: 12px; align-items: flex-start;
+    animation: fact-in 0.7s var(--ease) both; }
+  .fact img { width: 92px; height: 92px; object-fit: cover; border-radius: 10px; flex: none; }
+  .fact > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .fact-kicker { font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  .fact p { margin: 6px 0 4px; font-size: 0.88rem; line-height: 1.42; color: var(--ink-2); }
+  .fact .btn.icon { margin-left: auto; flex: none; }
+  @keyframes fact-in { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: none; } }
 
   .scrubber { position: absolute; left: 0; right: 0; margin: 0 auto; bottom: 24px; width: min(720px, calc(100vw - 32px)); display: flex; align-items: center; gap: 12px; padding: 10px 14px; flex-wrap: wrap; }
   .scrubber input[type='range'] { flex: 1; accent-color: var(--accent); min-width: 160px; }
@@ -567,6 +654,11 @@
     .side { left: 12px; right: 12px; width: auto; bottom: 96px; z-index: 5; }
     .whisper { display: none; }
     .scrubber { bottom: 96px; }
-    .follow { top: 12px; width: calc(100vw - 24px); }
+    .follow { top: 12px; left: 12px; width: calc(100vw - 24px); }
+    .follow { flex-wrap: wrap; }
+    .follow-btns { width: 100%; }
+    .follow-btns .btn { flex: 1; }
+    .fact { bottom: 92px; left: 12px; }
+    .fact img { width: 64px; height: 64px; }
   }
 </style>

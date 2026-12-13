@@ -5,7 +5,7 @@
 // Map data © OpenStreetMap contributors (ODbL), Protomaps.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, statSync, unlinkSync, createReadStream } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync, unlinkSync, createReadStream, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { config } from '../config.js';
@@ -123,4 +123,54 @@ export function serveTiles(c) {
     return new Response(body, { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) } });
   }
   return new Response(Readable.toWeb(createReadStream(TILE_FILE())), { status: 200, headers: { ...headers, 'Content-Length': String(size) } });
+}
+
+// ---------------------------------------------------------------- terrain
+// Elevation tiles (Terrarium PNGs from the open Terrain Tiles on AWS) for the
+// 3D view. Fetched on first use and kept in the data volume, so the hills
+// load from your own box after that. Only the Lothians are served, so this
+// can't be used as a general proxy.
+
+const TERRAIN_BOX = { w: -4.2, s: 55.55, e: -2.1, n: 56.35 };
+const tileBounds = (z, x, y) => {
+  const n = 2 ** z;
+  const lon = (i) => (i / n) * 360 - 180;
+  const lat = (j) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * j) / n))) * 180) / Math.PI;
+  return { w: lon(x), e: lon(x + 1), n: lat(y), s: lat(y + 1) };
+};
+export function terrainAllowed(z, x, y) {
+  if (![z, x, y].every(Number.isInteger) || z < 0 || z > 14 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return false;
+  if (z < 8) return true;
+  const b = tileBounds(z, x, y);
+  return b.e > TERRAIN_BOX.w && b.w < TERRAIN_BOX.e && b.n > TERRAIN_BOX.s && b.s < TERRAIN_BOX.n;
+}
+
+const inflight = new Map();
+export async function serveTerrain(c) {
+  const z = Number(c.req.param('z'));
+  const x = Number(c.req.param('x'));
+  const y = Number(String(c.req.param('y')).replace(/\.png$/, ''));
+  if (!terrainAllowed(z, x, y)) return c.json({ error: 'Outside the Lothians' }, 404);
+  const file = join(config.dataDir, 'terrain', String(z), String(x), `${y}.png`);
+  const headers = { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=2592000, immutable' };
+  if (existsSync(file)) return new Response(readFileSync(file), { headers });
+  const key = `${z}/${x}/${y}`;
+  try {
+    if (!inflight.has(key)) {
+      inflight.set(key, (async () => {
+        const url = config.terrainUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+        const res = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': config.userAgent } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        mkdirSync(join(config.dataDir, 'terrain', String(z), String(x)), { recursive: true });
+        writeFileSync(file, buf);
+        record('terrain tiles', true, { detail: { cached: 'on first use' } });
+        return buf;
+      })().finally(() => setTimeout(() => inflight.delete(key), 0)));
+    }
+    return new Response(await inflight.get(key), { headers });
+  } catch (e) {
+    record('terrain tiles', false, { error: e.message });
+    return c.json({ error: 'Terrain unavailable' }, 502);
+  }
 }

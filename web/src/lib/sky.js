@@ -31,6 +31,28 @@ export function sunAltitude(date = new Date(), lat = 55.9533, lon = -3.1883) {
   return Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H)) / rad;
 }
 
+// Sun azimuth (compass degrees, 0 = north) and altitude, for lighting 3D buildings.
+export function sunPosition(date = new Date(), lat = 55.9533, lon = -3.1883) {
+  const lw = rad * -lon;
+  const phi = rad * lat;
+  const d = toDays(date);
+  const L = eclipticLongitude(solarMeanAnomaly(d));
+  const dec = declination(L, 0);
+  const H = siderealTime(d, lw) - rightAscension(L, 0);
+  const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi));
+  return { az: (az / rad + 180 + 360) % 360, alt: sunAltitude(date, lat, lon) };
+}
+
+// The phase with the person's lighting choice applied: 'off' is always
+// plain daylight; 'notwilight' keeps golden hour and night but skips the
+// violet twilight and dusk washes.
+export function skyFor(alt, pref = 'sun') {
+  if (pref === 'off') return { name: skyPhase(alt).name, night: 0, tint: null };
+  const p = skyPhase(alt);
+  if (pref === 'notwilight' && (p.name === 'twilight' || p.name === 'dusk')) return { name: p.name, night: p.name === 'dusk' ? 0.6 : 0, tint: null };
+  return p;
+}
+
 // The light the city is in right now, for tinting the map.
 export function skyPhase(alt) {
   if (alt > 8) return { name: 'day', night: 0, tint: null };

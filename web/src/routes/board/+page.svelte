@@ -135,7 +135,7 @@
         {#if boards[s.code]?.notices?.length}<div class="notice">⚠ {boards[s.code].notices[0]}</div>{/if}
       </div>
     {:else}
-      <div class="empty">Favourite a stop in Plan, or set your home in Settings, to fill the board.</div>
+      <div class="empty">Star a stop on the Live map, or set your home in Settings, to fill the board.</div>
     {/each}
   </section>
 

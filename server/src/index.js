@@ -7,19 +7,20 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 
 import { config, sourcesSummary } from './config.js';
-import { getSettings, saveSettings, listTrips, saveTrip, deleteTrip } from './db.js';
+import { getSettings, saveSettings } from './db.js';
 import { subscribe, clientCount } from './hub.js';
 import { diagnostics } from './diag.js';
 import { db } from './db.js';
 import { trackerState } from './sources/tracker.js';
 import { startRoutes, routesPayload, refreshRoutes } from './sources/routes.js';
 import { compress } from 'hono/compress';
-import { startTiles, serveTiles, tilesState, buildTiles } from './sources/tiles.js';
+import { startPlaces, nearby } from './sources/places.js';
+import { startTiles, serveTiles, tilesState, buildTiles, serveTerrain } from './sources/tiles.js';
 import { startTransit, vehicleState, getStops, getDepartures, nearbyStops, replay, pulse, ghosts, isDemo, recentTrails } from './transit.js';
 import { startEvents, allEvents, filterEvents, categoryCounts, eventsMeta } from './events.js';
 import { scoreEvents, recordFeedback, embeddingSimilarities, SYNONYMS } from './foryou.js';
 import { annotateBoard } from './planner.js';
-import { startScheduler, checkTrip, sendDigest, homeKey } from './scheduler.js';
+import { startScheduler, sendDigest, homeKey } from './scheduler.js';
 import { notify, channels } from './notify.js';
 import { getWeather, getAir, getRivers, getHeritage, heritageKey, getRadar } from './sources/city.js';
 
@@ -53,7 +54,7 @@ app.get('/api/diagnostics', (c) => {
     sources: diagnostics().sources,
     mode: sourcesSummary(),
     vehicles: { count: v.vehicles.length, lastPoll: v.updated || null, pollEveryS: v.interval, error: v.error, demo: v.demo, rateLimitedUntil: trackerState().backoffUntil },
-    storage: { replayPositions: count('SELECT COUNT(*) AS n FROM positions'), pulseBuckets: count('SELECT COUNT(*) AS n FROM pulse'), feedback: count('SELECT COUNT(*) AS n FROM feedback'), trips: count('SELECT COUNT(*) AS n FROM trips') },
+    storage: { replayPositions: count('SELECT COUNT(*) AS n FROM positions'), pulseBuckets: count('SELECT COUNT(*) AS n FROM pulse'), feedback: count('SELECT COUNT(*) AS n FROM feedback') },
     clients: clientCount(),
     node: process.version,
     memoryMb: Math.round(process.memoryUsage().rss / 1e6),
@@ -106,11 +107,20 @@ app.get('/api/stops/:code/departures', async (c) => {
 app.get('/api/recent', (c) => c.json(recentTrails()));
 app.get('/api/routes', (c) => c.json(routesPayload()));
 app.get('/api/tiles', (c) => c.json(tilesState()));
+app.get('/api/nearby', async (c) => {
+  const lat = +c.req.query('lat');
+  const lon = +c.req.query('lon');
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return c.json({ error: 'lat and lon please' }, 400);
+  const exclude = (c.req.query('exclude') || '').split(',').filter(Boolean).slice(0, 300);
+  const radius = Math.min(800, Math.max(50, +c.req.query('r') || 350));
+  return c.json((await nearby({ lat, lon, exclude, radius })) || null);
+});
 app.post('/api/tiles/rebuild', (c) => {
   buildTiles();
   return c.json({ ok: true, building: true });
 });
 app.on(['GET', 'HEAD'], '/tiles/edinburgh.pmtiles', (c) => serveTiles(c));
+app.get('/tiles/terrain/:z/:x/:y', (c) => serveTerrain(c));
 app.post('/api/routes/refresh', async (c) => {
   await refreshRoutes({ force: true });
   return c.json({ ok: true, services: Object.keys(routesPayload().services).length });
@@ -158,40 +168,12 @@ app.get('/api/heritage', async (c) => {
   return c.json(key ? await getHeritage(key) : []);
 });
 
-// ---------------------------------------------------------------- trips and notifications
+// ---------------------------------------------------------------- notifications
 
-app.get('/api/trips', (c) => c.json(listTrips()));
-app.post('/api/trips', async (c) => c.json(saveTrip(cleanTrip(await c.req.json()))));
-app.put('/api/trips/:id', async (c) => c.json(saveTrip({ ...cleanTrip(await c.req.json()), id: +c.req.param('id') })));
-app.delete('/api/trips/:id', (c) => {
-  deleteTrip(+c.req.param('id'));
-  return c.json({ ok: true });
-});
-app.post('/api/trips/:id/test', async (c) => {
-  const trip = listTrips().find((t) => t.id === +c.req.param('id'));
-  if (!trip) return c.json({ error: 'Unknown trip' }, 404);
-  return c.json((await checkTrip(trip, getSettings(), { force: true })) || { message: 'No upcoming departures you could still catch.' });
-});
 app.post('/api/notify/test', async (c) =>
   c.json(await notify({ title: 'Auld says hello', message: 'Notifications are working. Haste ye back!', tags: ['castle'], speak: 'Auld is connected.' })),
 );
 app.post('/api/digest/test', async (c) => c.json(await sendDigest()));
-
-function cleanTrip(t) {
-  return {
-    name: String(t.name || 'Trip').slice(0, 40),
-    stopCode: String(t.stopCode || ''),
-    stopName: String(t.stopName || '').slice(0, 80),
-    stopLat: +t.stopLat || null,
-    stopLon: +t.stopLon || null,
-    services: (t.services || []).map(String).slice(0, 10),
-    days: (t.days || []).map(Number).filter((d) => d >= 1 && d <= 7),
-    windowStart: /^\d{2}:\d{2}$/.test(t.windowStart) ? t.windowStart : '07:00',
-    windowEnd: /^\d{2}:\d{2}$/.test(t.windowEnd) ? t.windowEnd : '09:00',
-    notifyBefore: Math.min(30, Math.max(0, +t.notifyBefore || 3)),
-    enabled: t.enabled !== false,
-  };
-}
 
 // ---------------------------------------------------------------- web app
 
@@ -214,11 +196,12 @@ if (existsSync(webRoot)) {
 
 startRoutes();
 startTiles();
+startPlaces();
 startTransit();
 startEvents();
 startScheduler();
 
 serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
   const s = sourcesSummary();
-  console.log(`[auld] listening on :${port} · buses: ${s.tracker} · festivals: ${s.festivals} · notifications: ntfy ${s.ntfy}, HA ${s.homeAssistant}`);
+  console.log(`[auld] listening on :${port} · buses: ${s.tracker} · festivals: ${s.festivals} · notifications: ntfy ${s.ntfy}, HA ${s.homeAssistant}, email ${s.email}`);
 });

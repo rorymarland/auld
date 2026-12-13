@@ -14,7 +14,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS feedback (
     event_key TEXT PRIMARY KEY, vote INTEGER NOT NULL, title TEXT, tokens TEXT NOT NULL, at INTEGER NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS trips (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+  DROP TABLE IF EXISTS trips; -- Leave Now nudges were retired with the Plan page
   CREATE TABLE IF NOT EXISTS notified (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS positions (
     t INTEGER NOT NULL, id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, svc TEXT, mode TEXT
@@ -40,6 +40,10 @@ export const DEFAULT_SETTINGS = {
   layers: { trails: true, stops: true, heritage: true, ghosts: true, air: true },
   digest: { enabled: false, dow: 7, time: '18:00' },
   kidsFriendly: false,
+  // Live map choices, remembered between visits
+  live: { trails: true, stops: true, heritage: true, ghosts: true, events: true, rings: true, bunching: true, radar: false, colourMode: 'service' },
+  skyLight: 'sun', // sun (golden hour, twilight, night) | notwilight | off
+  music: { style: 'drift', volume: 0.6 },
 };
 
 export function getSettings() {
@@ -54,6 +58,8 @@ export function getSettings() {
   }
   s.layers = { ...DEFAULT_SETTINGS.layers, ...(s.layers || {}) };
   s.digest = { ...DEFAULT_SETTINGS.digest, ...(s.digest || {}) };
+  s.live = { ...DEFAULT_SETTINGS.live, ...(s.live || {}) };
+  s.music = { ...DEFAULT_SETTINGS.music, ...(s.music || {}) };
   return s;
 }
 
@@ -93,29 +99,24 @@ function sanitise(key, v) {
         .filter((x) => x && x.code)
         .slice(0, 30)
         .map((x) => ({ code: String(x.code), name: String(x.name || x.code).slice(0, 80), lat: +x.lat || null, lon: +x.lon || null }));
+    case 'live': {
+      const out = {};
+      for (const [k, d] of Object.entries(DEFAULT_SETTINGS.live)) {
+        const x = v?.[k];
+        out[k] = typeof d === 'boolean' ? (typeof x === 'boolean' ? x : d) : ['service', 'speed', 'delay'].includes(x) ? x : d;
+      }
+      return out;
+    }
+    case 'skyLight':
+      return ['sun', 'notwilight', 'off'].includes(v) ? v : 'sun';
+    case 'music':
+      return {
+        style: ['drift', 'tape', 'clockwork', 'musicbox', 'glass', 'nightbus'].includes(v?.style) ? v.style : 'drift',
+        volume: Math.min(1, Math.max(0, Number.isFinite(+v?.volume) ? +v.volume : 0.6)),
+      };
     default:
       return v;
   }
-}
-
-// ---------------------------------------------------------------- trips
-
-export function listTrips() {
-  return db.prepare('SELECT id, data FROM trips ORDER BY id').all().map((r) => ({ id: r.id, ...JSON.parse(r.data) }));
-}
-
-export function saveTrip(trip) {
-  const { id, ...data } = trip;
-  if (id) {
-    db.prepare('UPDATE trips SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
-    return { id, ...data };
-  }
-  const r = db.prepare('INSERT INTO trips (data) VALUES (?)').run(JSON.stringify(data));
-  return { id: Number(r.lastInsertRowid), ...data };
-}
-
-export function deleteTrip(id) {
-  db.prepare('DELETE FROM trips WHERE id = ?').run(id);
 }
 
 // ---------------------------------------------------------------- notifications de-dupe

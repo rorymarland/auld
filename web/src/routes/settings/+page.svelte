@@ -14,6 +14,15 @@
   let marker;
   let notifyResult = $state('');
   let diag = $state(null);
+  // tucked away once it's filled in
+  let youOpen = $state(false);
+  let youDecided = false;
+  $effect(() => {
+    if (settings.loaded && !youDecided) {
+      youDecided = true;
+      youOpen = !(settings.name && settings.home);
+    }
+  });
   const loadDiag = () => api.get('/diagnostics').then((d) => (diag = d)).catch(() => {});
   const ago = (t) => {
     if (!t) return 'never';
@@ -116,25 +125,31 @@
   </div>
 
   <div class="layout">
-    <section class="card">
-      <h2>You</h2>
-      <label for="name">What should Auld call you?</label>
-      <input id="name" type="text" placeholder="Your first name" value={settings.name} onchange={(e) => save({ name: e.currentTarget.value })} />
-      <p class="muted small">Used for the greeting, the “For You” tab and spoken nudges.</p>
-    </section>
-
-    <section class="card">
-      <h2>Home</h2>
-      <p class="muted small">Tap the map where home is (a nearby corner is fine), or use your location. It’s used for walking times and leave-now nudges.</p>
-      <div class="picker" bind:this={mapEl}></div>
-      <div class="row">
-        <button class="btn" onclick={useLocation}>◎ Use my location</button>
-        {#if settings.home}
-          <span class="muted small">{settings.home.lat.toFixed(4)}, {settings.home.lon.toFixed(4)}</span>
-          <button class="btn ghost" onclick={() => save({ home: null }, 'Home cleared')}>Clear</button>
-        {/if}
+    <details class="card wide you" bind:open={youOpen} ontoggle={() => youOpen && setTimeout(() => map?.resize(), 30)}>
+      <summary>
+        <h2>You and home</h2>
+        <span class="muted small">{settings.name || 'No name yet'} · {settings.home ? 'home set' : 'no home yet'}</span>
+        <span class="chev" aria-hidden="true">⌄</span>
+      </summary>
+      <div class="you-grid">
+        <div>
+          <label for="name">What should Auld call you?</label>
+          <input id="name" type="text" placeholder="Your first name" value={settings.name} onchange={(e) => save({ name: e.currentTarget.value })} />
+          <p class="muted small">Used for the greeting and the “For You” tab.</p>
+        </div>
+        <div>
+          <p class="muted small">Tap the map where home is (a nearby corner is fine), or use your location. It’s used for walking times and walk rings.</p>
+          <div class="picker" bind:this={mapEl}></div>
+          <div class="row">
+            <button class="btn" onclick={useLocation}>◎ Use my location</button>
+            {#if settings.home}
+              <span class="muted small">{settings.home.lat.toFixed(4)}, {settings.home.lon.toFixed(4)}</span>
+              <button class="btn ghost" onclick={() => save({ home: null }, 'Home cleared')}>Clear</button>
+            {/if}
+          </div>
+        </div>
       </div>
-    </section>
+    </details>
 
     <section class="card wide">
       <h2>Interests</h2>
@@ -188,6 +203,13 @@
           <button class="linkish" onclick={rebuildTiles}>{tiles.ready ? 'Rebuild' : 'Build now'}</button>
         {/if}
       </p>
+      <label for="skylight" class="spaced">Map lighting</label>
+      <div class="chips" id="skylight">
+        {#each [['sun', 'Follow the sun'], ['notwilight', 'No twilight'], ['off', 'Off']] as [v, l]}
+          <button class="chip" class:on={settings.skyLight === v} onclick={() => save({ skyLight: v })}>{l}</button>
+        {/each}
+      </div>
+      <p class="muted small">{settings.skyLight === 'sun' ? 'Golden hour, the violet twilight wash and glowing vehicles after dark.' : settings.skyLight === 'notwilight' ? 'Golden hour and night glow, but no violet twilight or dusk wash.' : 'A plain map all day and night.'}</p>
     </section>
 
     <section class="card">
@@ -208,11 +230,12 @@
         <ul class="status">
           <li><span>ntfy (phone and watch)</span><span class="pill {status.channels.ntfy ? 'live' : ''}">{status.channels.ntfy ? 'On' : 'Off'}</span></li>
           <li><span>Home Assistant</span><span class="pill {status.channels.homeAssistant ? 'live' : ''}">{status.channels.homeAssistant ? 'On' : 'Off'}</span></li>
+          <li><span>Email (SMTP2GO)</span><span class="pill {status.channels.email ? 'live' : ''}">{status.channels.email ? 'On' : 'Off'}</span></li>
         </ul>
       {/if}
       <button class="btn" onclick={testNotify}>Send a test</button>
       {#if notifyResult}<p class="muted small">{notifyResult}</p>{/if}
-      <p class="muted small">Configured in <code>.env</code>, because topics and tokens are secrets.</p>
+      <p class="muted small">Configured in <code>.env</code>, because topics, tokens and API keys are secrets. For email set <code>SMTP2GO_API_KEY</code>, <code>SMTP2GO_SENDER</code> (a verified sender) and <code>SMTP2GO_TO</code>.</p>
     </section>
 
     <section class="card">
@@ -253,7 +276,7 @@
             {/each}
           </tbody>
         </table>
-        <p class="muted small">Up {Math.floor(diag.uptimeS / 3600)}h {Math.floor((diag.uptimeS % 3600) / 60)}m · {diag.memoryMb} MB · Node {diag.node} · {diag.clients} open {diag.clients === 1 ? 'page' : 'pages'} · replay {diag.storage.replayPositions.toLocaleString()} positions · {diag.storage.feedback} votes · {diag.storage.trips} nudges</p>
+        <p class="muted small">Up {Math.floor(diag.uptimeS / 3600)}h {Math.floor((diag.uptimeS % 3600) / 60)}m · {diag.memoryMb} MB · Node {diag.node} · {diag.clients} open {diag.clients === 1 ? 'page' : 'pages'} · replay {diag.storage.replayPositions.toLocaleString()} positions · {diag.storage.feedback} votes</p>
       {:else}<div class="skeleton" style="height: 120px"></div>{/if}
     </section>
   </div>
@@ -284,5 +307,12 @@
   .dotc.ok { background: var(--good); }
   .dotc.err { background: var(--bad); }
   .bad { color: var(--bad); }
-  .wide { overflow-x: auto; }
+  .wide.card:not(.you) { overflow-x: auto; }
+  .you summary { display: flex; align-items: baseline; gap: 12px; cursor: pointer; list-style: none; }
+  .you summary::-webkit-details-marker { display: none; }
+  .you summary h2 { margin: 0; }
+  .you .chev { margin-left: auto; transition: transform 0.25s var(--ease); color: var(--ink-3); }
+  .you[open] .chev { transform: rotate(180deg); }
+  .you-grid { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 20px; margin-top: 14px; }
+  @media (max-width: 760px) { .you-grid { grid-template-columns: 1fr; } }
 </style>

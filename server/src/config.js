@@ -13,7 +13,7 @@ export const config = {
   dataDir: env.DATA_DIR || './data',
   webDir: env.WEB_DIR || '../web/build',
   timezone: env.TZ || 'Europe/London',
-  userAgent: env.USER_AGENT || 'Auld/0.1 (self-hosted Edinburgh dashboard)',
+  userAgent: env.USER_AGENT || 'Auld/0.1 (self-hosted Edinburgh dashboard; https://github.com/rorymarland/auld)',
 
   // Optional: protect the whole app with HTTP Basic auth (user "auld").
   appPassword: env.APP_PASSWORD || '',
@@ -49,9 +49,12 @@ export const config = {
 
   // Route shapes from OpenStreetMap (Overpass), for road-following motion.
   routesEnabled: bool(env.ROUTES_ENABLED, true),
+  placesEnabled: bool(env.PLACES_ENABLED, true), // Wikipedia facts while riding along
   overpassUrl: env.OVERPASS_URL || '',
 
   // Self-hosted map tiles (Protomaps extract of Edinburgh and the Lothians).
+  // elevation tiles for 3D terrain, cached in the data volume after first use
+  terrainUrl: env.TERRAIN_URL || 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
   tiles: {
     enabled: bool(env.LOCAL_TILES, true),
     bbox: env.TILES_BBOX || '-3.62,55.80,-2.78,56.06',
@@ -69,6 +72,10 @@ export const config = {
     haNotifyService: env.HA_NOTIFY_SERVICE || '', // e.g. notify.mobile_app_phone
     haTtsEntity: env.HA_TTS_ENTITY || '', // e.g. tts.home_assistant_cloud
     haMediaPlayer: env.HA_MEDIA_PLAYER || '', // e.g. media_player.kitchen
+    // SMTP2GO email: API key from SMTP2GO > Sending > API Keys (with /email/send allowed)
+    smtp2goKey: env.SMTP2GO_API_KEY || '',
+    smtp2goSender: env.SMTP2GO_SENDER || '', // e.g. Auld <auld@yourdomain.com>, a verified sender
+    smtp2goTo: (env.SMTP2GO_TO || '').split(',').map((s) => s.trim()).filter(Boolean),
   },
 
   llm: {
@@ -92,6 +99,7 @@ export function sourcesSummary() {
     waqi: config.waqiToken ? 'on' : 'off',
     ntfy: config.notify.ntfyTopic ? 'on' : 'off',
     homeAssistant: config.notify.haUrl && config.notify.haToken ? 'on' : 'off',
+    email: config.notify.smtp2goKey && config.notify.smtp2goSender && config.notify.smtp2goTo.length ? 'on' : 'off',
     llm: config.llm.baseUrl ? 'on' : 'off',
     auth: config.appPassword ? 'on' : 'off',
   };

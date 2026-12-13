@@ -9,6 +9,8 @@
   import GunWatch from '#lib/components/GunWatch.svelte';
   import Palette from '#lib/components/Palette.svelte';
   import Bunting from '#lib/components/Bunting.svelte';
+  import MusicPlayer from '#lib/components/MusicPlayer.svelte';
+  import { initMusic } from '#lib/music.svelte.js';
   import { isFestival } from '#lib/season.js';
 
   let { children } = $props();
@@ -24,7 +26,6 @@
 
   const tabs = [
     { href: '/', label: 'Live', icon: 'M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z' },
-    { href: '/plan', label: 'Plan', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z' },
     { href: '/events', label: 'Events', icon: 'M8 2v3M16 2v3M3.5 9h17M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z' },
     { href: '/for-you', label: 'For You', icon: 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z' },
     { href: '/city', label: 'City', icon: 'M3 21h18M5 21V10l4-3 4 3v11M13 21V6l3-3 3 3v15M8 13h2M8 17h2M15 9h2M15 13h2M15 17h2' },
@@ -34,10 +35,14 @@
   onMount(() => {
     loadSettings().catch(() => (failed = true));
     connectLive();
+    const offMusic = initMusic();
     api.get('/status').then((s) => { live.demo = s.demo; if (!live.count) live.count = s.vehicles; }).catch(() => {});
     const mq = matchMedia('(prefers-color-scheme: dark)');
     mq.addEventListener('change', applyTheme);
-    return () => mq.removeEventListener('change', applyTheme);
+    return () => {
+      mq.removeEventListener('change', applyTheme);
+      offMusic();
+    };
   });
 
   const isActive = (href) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
@@ -63,6 +68,7 @@
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
     <kbd>⌘K</kbd>
   </button>
+  <MusicPlayer />
   <div class="status">
     {#if live.demo}
       <span class="pill demo" title="Add TRACKER_API_KEY to see real buses"><span class="dot"></span>Demo buses</span>
@@ -72,6 +78,8 @@
   </div>
 </nav>
 {/if}
+
+{#if !kiosk && page.url.pathname !== '/'}<div class="veil" aria-hidden="true"></div>{/if}
 
 <Palette bind:open={paletteOpen} />
 
@@ -99,6 +107,9 @@
   .search kbd { font-family: inherit; font-size: 0.72rem; color: var(--ink-3); }
   .nav { border: 1px solid transparent; background: linear-gradient(var(--glass), var(--glass)) padding-box, linear-gradient(120deg, rgba(109, 63, 166, 0.45), rgba(219, 39, 119, 0.3), rgba(15, 124, 134, 0.4)) border-box; }
   main { padding-top: 70px; }
+  /* scrolled content fades out behind the floating menu instead of showing through */
+  .veil { position: fixed; z-index: 25; left: 0; right: 0; top: 0; height: 74px; pointer-events: none;
+    background: linear-gradient(var(--bg) 0, var(--bg) 62px, color-mix(in srgb, var(--bg) 0%, transparent)); }
   main.full { padding-top: 0; }
   .offline { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 40; background: var(--bad); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 0.9rem; }
 
@@ -108,5 +119,6 @@
     .search { padding: 6px 9px; }
     .tabs a { flex-direction: column; gap: 2px; padding: 6px 10px; font-size: 0.68rem; }
     main { padding-top: 0; }
+    .veil { top: auto; bottom: 0; height: calc(84px + env(safe-area-inset-bottom)); background: linear-gradient(to top, var(--bg) 0, var(--bg) 70%, color-mix(in srgb, var(--bg) 0%, transparent)); }
   }
 </style>
