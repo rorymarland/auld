@@ -254,6 +254,8 @@ export class LiveMap {
 
   // Where the sun is, so buildings are lit (and shaded) from the right side.
   setSun(az, alt) {
+    if (Math.abs(az - this.sun.az) < 0.5 && Math.abs(alt - this.sun.alt) < 0.5 && this.lightSet) return;
+    this.lightSet = true;
     this.sun = { az, alt };
     if (this.terrainOn) this.applyLight();
   }
@@ -261,13 +263,15 @@ export class LiveMap {
   applyLight() {
     const { az, alt } = this.sun;
     const up = alt > 0;
-    // after dark, a soft cool light from high in the south-west (street glow and moon)
-    const polar = up ? Math.min(80, Math.max(25, 90 - alt)) : 35;
+    // Direction follows the sun, but the light is kept fairly high: a true
+    // winter sun (under 10° here for weeks) would leave every roof in shadow
+    // and turn the city brown. After dark, a soft cool light from the south-west.
+    const polar = up ? Math.min(52, Math.max(25, 90 - alt)) : 40;
     this.map.setLight({
       anchor: 'map',
-      position: [1.5, up ? az : 220, polar],
-      color: up ? (alt < 10 ? '#ffd9a8' : '#fffaf0') : '#b8c4ff',
-      intensity: up ? 0.42 : 0.25,
+      position: [1.15, up ? az : 220, polar],
+      color: up ? (alt < 8 ? '#fff1de' : '#fffdf8') : '#dfe5ff',
+      intensity: up ? 0.3 : 0.22,
     });
   }
 

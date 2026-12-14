@@ -11,10 +11,50 @@ import { Readable } from 'node:stream';
 import { config } from '../config.js';
 import { warnOnce } from '../http.js';
 import { record, note } from '../diag.js';
+import { routesState } from './routes.js';
 
 const DIR = () => join(config.dataDir, 'tiles');
 export const TILE_FILE = () => join(DIR(), 'edinburgh.pmtiles');
 const MAX_AGE = 60 * 86400e3;
+
+const META = () => `${TILE_FILE()}.json`;
+// never further than this, whatever the routes say
+const LIMIT = [-4.2, 55.55, -2.1, 56.35];
+
+// The area to cut: the configured box, widened to take in every bus and tram
+// route Auld knows about (Lothian Country runs out to Bathgate and Dunbar),
+// so riding a bus never takes you off the edge of the map.
+export function wantedBbox() {
+  let [w, s, e, n] = config.tiles.bbox.split(',').map(Number);
+  for (const r of routesState().routes || []) {
+    for (const line of r.lines || []) {
+      for (const [x, y] of line) {
+        if (x < w) w = x;
+        if (x > e) e = x;
+        if (y < s) s = y;
+        if (y > n) n = y;
+      }
+    }
+  }
+  const pad = 0.03;
+  const b = [Math.max(LIMIT[0], w - pad), Math.max(LIMIT[1], s - pad), Math.min(LIMIT[2], e + pad), Math.min(LIMIT[3], n + pad)];
+  return b.map((v, i) => (i < 2 ? Math.floor(v * 100) : Math.ceil(v * 100)) / 100);
+}
+const covers = (outer, inner) => outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3];
+function readMeta() {
+  try {
+    return JSON.parse(readFileSync(META(), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+// does the built map still match what's wanted?
+function stale() {
+  if (!state.ready) return true;
+  if (Date.now() - state.updated > MAX_AGE) return true;
+  const meta = readMeta();
+  return !meta || meta.maxzoom !== config.tiles.maxzoom || !covers(meta.bbox, wantedBbox());
+}
 
 const state = { ready: false, size: 0, updated: null, building: false, progress: null, error: null, source: null };
 
@@ -72,8 +112,10 @@ export async function buildTiles() {
     state.source = source;
     note('map tiles (self-hosted)', { status: 'building', from: source.replace(/^https?:\/\//, '') });
     if (existsSync(part)) unlinkSync(part);
-    await run(config.tiles.pmtilesBin, ['extract', source, part, `--bbox=${config.tiles.bbox}`, `--maxzoom=${config.tiles.maxzoom}`, '--download-threads=4']);
+    const bbox = wantedBbox();
+    await run(config.tiles.pmtilesBin, ['extract', source, part, `--bbox=${bbox.join(',')}`, `--maxzoom=${config.tiles.maxzoom}`, '--download-threads=4']);
     renameSync(part, TILE_FILE());
+    writeFileSync(META(), JSON.stringify({ bbox, maxzoom: config.tiles.maxzoom, source, builtAt: Date.now() }));
     refreshState();
     record('map tiles (self-hosted)', true, { detail: { status: 'ready', size: `${(state.size / 1e6).toFixed(1)} MB` } });
   } catch (e) {
@@ -90,12 +132,13 @@ export async function buildTiles() {
 export function startTiles() {
   if (!config.tiles.enabled) return;
   refreshState();
-  if (state.ready) note('map tiles (self-hosted)', { status: 'ready', size: `${(state.size / 1e6).toFixed(1)} MB` });
-  if (!state.ready || Date.now() - state.updated > MAX_AGE) buildTiles();
+  if (state.ready) note('map tiles (self-hosted)', { status: 'ready', size: `${(state.size / 1e6).toFixed(1)} MB`, area: (readMeta()?.bbox || []).join(', ') });
+  // the current map keeps being served while a new one is built
+  if (stale()) buildTiles();
   setInterval(() => {
     refreshState();
-    if (state.ready && Date.now() - state.updated > MAX_AGE) buildTiles();
-  }, 24 * 3600e3);
+    if (stale()) buildTiles();
+  }, 6 * 3600e3);
 }
 
 // Serve the archive with range support (MapLibre reads it piecemeal).

@@ -77,7 +77,7 @@ export function auldStyle(variant = 'light', origin = location.origin) {
         paint: {
           'fill-extrusion-color': variant === 'dark'
             ? ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#262a31', 40, '#2f3440']
-            : ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#e6dccd', 25, '#dbcfbc', 60, '#cdbea7'],
+            : ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#f3ede3', 20, '#ece4d6', 50, '#e2d6c3', 90, '#d6c7b0'],
           'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, ['coalesce', ['get', 'height'], 8]],
           'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
           'fill-extrusion-opacity': 0.88,

@@ -49,3 +49,13 @@ test('tiles: serves byte ranges', async () => {
   assert.equal(serveTiles(ctx('GET', 'nonsense')).status, 416);
   assert.equal(tilesState().ready, true);
 });
+
+test('tiles: the map area takes in every route', async () => {
+  const { wantedBbox } = await import('../src/sources/tiles.js');
+  const { _test } = await import('../src/sources/routes.js');
+  _test.setRoutes([{ service: 'X7', mode: 'bus', lines: [[[-3.2, 55.95], [-2.52, 55.998]]] }, { service: '72', mode: 'bus', lines: [[[-3.705, 55.83], [-3.4, 55.9]]] }]);
+  const [w, s, e, n] = wantedBbox();
+  assert.ok(w <= -3.73 && e >= -2.49 && s <= 55.8 && n >= 56.06);
+  _test.setRoutes([{ service: 'far', mode: 'bus', lines: [[[-6, 50], [0, 60]]] }]);
+  assert.deepEqual(wantedBbox(), [-4.2, 55.55, -2.1, 56.35]);
+});

@@ -106,7 +106,7 @@ Everything is in [`.env.example`](.env.example) with comments. The highlights:
 | `LLM_BASE_URL` | Optional OpenAI-compatible embeddings endpoint, e.g. `http://ollama:11434/v1` |
 | `WAQI_TOKEN` | Optional air-quality station markers |
 | `ROUTES_ENABLED` | Fetch route shapes from OpenStreetMap so vehicles follow the roads (default on, refreshed weekly) |
-| `LOCAL_TILES` | Build and serve Auld's own Edinburgh map (default on). `TILES_BBOX` and `TILES_MAXZOOM` set the area and detail |
+| `LOCAL_TILES` | Build and serve Auld's own Edinburgh map (default on). The map automatically covers every route Auld knows about (out to Bathgate and Dunbar); `TILES_BBOX` adds to that area and `TILES_MAXZOOM` sets the detail |
 
 ## Development
 
